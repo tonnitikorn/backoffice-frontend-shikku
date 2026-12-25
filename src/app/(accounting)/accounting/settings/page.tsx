@@ -77,7 +77,7 @@ function LockDate({ initial }: { initial: string }) {
     <div className="card flex flex-col gap-3 p-5">
       <h2 className="font-semibold">ปิดงวดบัญชี</h2>
       <p className="text-sm text-zinc-500">
-        {initial ? `ปิดถึง ${thaiDate(initial)} — รายการที่ลงวันที่ก่อนหรือเท่ากับวันนี้แก้ไข/ยกเลิกไม่ได้` : "ยังไม่ได้ปิดงวด"} · เลื่อนวันปิดถอยหลังได้เฉพาะ Admin
+        {initial ? `ปิดถึง ${thaiDate(initial)} — รายการที่ลงวันที่ก่อนหรือเท่ากับวันนี้แก้ไข/ยกเลิกไม่ได้` : "ยังไม่ได้ปิดงวด"} · เลื่อนวันปิดถอยหลังได้เฉพาะเจ้าของร้าน
       </p>
       <div className="flex items-end gap-2">
         <Field label="ปิดงวดถึงวันที่"><input type="date" className="input w-auto" value={lockDate} onChange={(e) => setLockDate(e.target.value)} /></Field>

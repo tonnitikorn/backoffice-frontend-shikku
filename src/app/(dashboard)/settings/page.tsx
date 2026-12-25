@@ -16,7 +16,7 @@ interface UserRow {
   active: boolean;
 }
 
-const ROLE_LABEL: Record<Role, string> = { admin: "Admin", branch_manager: "ผู้จัดการสาขา", staff: "พนักงาน", accountant: "ฝ่ายบัญชี" };
+const ROLE_LABEL: Record<Role, string> = { admin: "เจ้าของร้าน", branch_manager: "ผู้จัดการสาขา", staff: "พนักงาน", accountant: "ฝ่ายบัญชี" };
 
 type TabKey = "defaults" | "branches" | "users" | "stock-groups";
 
@@ -468,7 +468,7 @@ function UserFormModal({ user, branches, onClose, onSaved }: { user: UserRow | n
           <select className="input" value={role} onChange={(e) => setRole(e.target.value as Role)}>
             <option value="staff">พนักงาน</option>
             <option value="branch_manager">ผู้จัดการสาขา</option>
-            <option value="admin">Admin</option>
+            <option value="admin">เจ้าของร้าน (เห็นและจัดการได้ทุกอย่าง)</option>
             <option value="accountant">ฝ่ายบัญชี (เห็นเฉพาะเมนูบัญชี)</option>
           </select>
         </Field>

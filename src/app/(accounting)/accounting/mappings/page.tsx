@@ -41,7 +41,7 @@ export default function PeakMappingsPage() {
         }
       />
       {seed.data && <p className="text-sm text-zinc-600">เพิ่มรหัสใหม่ {seed.data.added} รายการ</p>}
-      {!isAdmin && <p className="text-sm text-zinc-500">ดูได้อย่างเดียว — ถ้าต้องเพิ่มหรือแก้รหัส แจ้ง Admin</p>}
+      {!isAdmin && <p className="text-sm text-zinc-500">ดูได้อย่างเดียว — ถ้าต้องเพิ่มหรือแก้รหัส แจ้งเจ้าของร้าน</p>}
 
       <div className="table-wrap">
         <table className="data-table">

@@ -89,7 +89,7 @@ function readCollapsedPref(): boolean | null {
   }
 }
 
-const ROLE_LABEL: Record<Role, string> = { admin: "Admin", branch_manager: "ผู้จัดการสาขา", staff: "พนักงาน", accountant: "ฝ่ายบัญชี" };
+const ROLE_LABEL: Record<Role, string> = { admin: "เจ้าของร้าน", branch_manager: "ผู้จัดการสาขา", staff: "พนักงาน", accountant: "ฝ่ายบัญชี" };
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();

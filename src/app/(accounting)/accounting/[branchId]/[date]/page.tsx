@@ -96,14 +96,14 @@ export default function DailyReceiptPage() {
                       ไปจับคู่รหัสสินค้า
                     </Link>
                   ) : (
-                    "แจ้ง Admin ให้จับคู่รหัสสินค้า"
+                    "แจ้งเจ้าของร้านให้จับคู่รหัสสินค้า"
                   )}
                 </p>
               </div>
             )}
             {r.unmapped.length === 0 && r.saleCount > 0 && r.total !== r.expectedTotal && (
               <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
-                ยอดรวมใบ ฿{baht(r.total)} ไม่ตรงกับยอดบิลรวม ฿{baht(r.expectedTotal)} — แจ้ง Admin ตรวจสอบ
+                ยอดรวมใบ ฿{baht(r.total)} ไม่ตรงกับยอดบิลรวม ฿{baht(r.expectedTotal)} — แจ้งเจ้าของร้านตรวจสอบ
               </div>
             )}
             {r.exported?.changedSinceExport && (
@@ -241,7 +241,7 @@ export default function DailyReceiptPage() {
             {!canMark && !r.exported && r.saleCount > 0 && <p className="text-xs text-zinc-500">ต้องจับคู่สินค้าให้ครบและยอดตรงก่อนจึงยืนยันได้</p>}
             {isAdmin && r.exported && (
               <button className="btn-ghost btn-sm self-start text-red-600" disabled={unmark.isPending} aria-busy={unmark.isPending} onClick={() => unmark.mutate()}>
-                ยกเลิกการยืนยันยอด (Admin)
+                ยกเลิกการยืนยันยอด (เจ้าของร้าน)
               </button>
             )}
             {(mark.isError || unmark.isError) && <p className="text-sm text-red-600">{errorMessage(mark.error ?? unmark.error)}</p>}

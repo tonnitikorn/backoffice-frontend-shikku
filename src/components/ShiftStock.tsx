@@ -148,7 +148,7 @@ export function StockSheet({
   });
 
   if (query.isLoading) return <Notice>กำลังโหลด...</Notice>;
-  if (groups.length === 0) return <Notice>ยังไม่ได้ตั้งค่ากลุ่มนับสต๊อก (แอดมินตั้งได้ที่ ตั้งค่าระบบ → กลุ่มนับสต๊อก)</Notice>;
+  if (groups.length === 0) return <Notice>ยังไม่ได้ตั้งค่ากลุ่มนับสต๊อก (เจ้าของร้านตั้งได้ที่ ตั้งค่าระบบ → กลุ่มนับสต๊อก)</Notice>;
 
   const ref = data?.reference;
   const refOf = (gid: string) => ref?.lines.find((l) => l.groupId === gid);
