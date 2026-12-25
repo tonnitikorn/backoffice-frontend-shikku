@@ -86,6 +86,20 @@ export function ProductGrid({ branchId, onAdd }: { branchId: string; onAdd: AddT
     staleTime: 30_000,
   });
 
+  const qc = useQueryClient();
+  const [refresh, setRefresh] = useState<"idle" | "busy" | "done" | "failed">("idle");
+  /** Products edited elsewhere (new color, price, stock) don't show up here by themselves. The cart stays as it is. */
+  async function refreshProducts() {
+    setRefresh("busy");
+    const [res] = await Promise.all([
+      catalog.refetch(),
+      qc.invalidateQueries({ queryKey: ["pos-options"] }), // colors, powers and stock per model
+      qc.invalidateQueries({ queryKey: ["quote"] }), // prices and promotions of what is already in the cart
+    ]);
+    setRefresh(res.isError ? "failed" : "done");
+    setTimeout(() => setRefresh((now) => (now === "busy" ? now : "idle")), 2_500);
+  }
+
   const items = useMemo(() => catalog.data?.items ?? [], [catalog.data]);
   const categories = useMemo(() => {
     const map = new Map<string, string>();
@@ -144,6 +158,13 @@ export function ProductGrid({ branchId, onAdd }: { branchId: string; onAdd: AddT
             <input type="checkbox" className="h-5 w-5 accent-primary-600" checked={inStockOnly} onChange={(e) => setInStockOnly(e.target.checked)} />
             เฉพาะที่มีของ
           </label>
+          <button type="button" className="btn-secondary shrink-0" title="โหลดสินค้า ราคา และสต๊อกล่าสุด" disabled={refresh === "busy"} onClick={refreshProducts}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={refresh === "busy" ? "animate-spin" : ""} aria-hidden>
+              <path d={refresh === "done" ? "M5 13l4 4L19 7" : refresh === "failed" ? "M6 6l12 12M18 6L6 18" : "M21 12a9 9 0 1 1-9-9 9.75 9.75 0 0 1 6.74 2.74L21 8M21 3v5h-5"} />
+            </svg>
+            {/* Narrow product column (phone, iPad portrait): icon only, so the search box keeps its room. */}
+            <span aria-live="polite" className="sr-only @xl:not-sr-only">{{ idle: "รีเฟรช", busy: "กำลังโหลด", done: "ล่าสุดแล้ว", failed: "โหลดไม่ได้" }[refresh]}</span>
+          </button>
         </div>
         <div className="grid grid-cols-3 gap-2 @lg:grid-cols-4 @2xl:grid-cols-6">
           <Chip active={categoryId === ""} onClick={() => pickCategory("")}>

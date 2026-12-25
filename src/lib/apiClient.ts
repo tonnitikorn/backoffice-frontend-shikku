@@ -1,5 +1,6 @@
 import { useAuthStore } from './authStore';
 import { changesData, trackSaving } from './savingState';
+import { fetchAwake } from './serverWake';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api';
 
@@ -15,19 +16,26 @@ export class ApiClientError extends Error {
   }
 }
 
+const connectionError = () => new ApiClientError(0, 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาตรวจสอบการเชื่อมต่อ');
+
 let refreshPromise: Promise<boolean> | null = null;
 
+/** False = the session is over. Throws when the server can't be reached: that is no reason to sign anyone out. */
 async function tryRefresh(): Promise<boolean> {
   const { refreshToken, user, setAuth, clear } = useAuthStore.getState();
   if (!refreshToken) return false;
 
   if (!refreshPromise) {
-    refreshPromise = fetch(`${API_URL}/auth/refresh`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken }),
-    })
+    refreshPromise = fetchAwake(
+      `${API_URL}/auth/refresh`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refreshToken }) },
+      true,
+    )
+      .catch(() => {
+        throw connectionError();
+      })
       .then(async (res) => {
+        if (res.status >= 500) throw connectionError();
         if (!res.ok) {
           clear();
           return false;
@@ -35,10 +43,6 @@ async function tryRefresh(): Promise<boolean> {
         const data = await res.json();
         setAuth({ accessToken: data.accessToken, refreshToken: data.refreshToken, user: data.user ?? user! });
         return true;
-      })
-      .catch(() => {
-        clear();
-        return false;
       })
       .finally(() => {
         refreshPromise = null;
@@ -75,16 +79,20 @@ async function request<T>(path: string, options: ApiFetchOptions): Promise<T> {
   const doFetch = async () => {
     const token = useAuthStore.getState().accessToken;
     try {
-      return await fetch(url, {
-        method,
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      return await fetchAwake(
+        url,
+        {
+          method,
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: body !== undefined ? JSON.stringify(body) : undefined,
         },
-        body: body !== undefined ? JSON.stringify(body) : undefined,
-      });
+        !changesData(method, path),
+      );
     } catch {
-      throw new ApiClientError(0, 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาตรวจสอบการเชื่อมต่อ');
+      throw connectionError();
     }
   };
 
@@ -150,9 +158,9 @@ async function upload<T>(path: string, file: File | Blob, options: ApiUploadOpti
     form.append(field, blob, blob === file ? name : name.replace(/\.\w+$/, '') + '.jpg');
     const token = useAuthStore.getState().accessToken;
     try {
-      return await fetch(`${API_URL}${path}`, { method: 'POST', headers: token ? { Authorization: `Bearer ${token}` } : {}, body: form });
+      return await fetchAwake(`${API_URL}${path}`, { method: 'POST', headers: token ? { Authorization: `Bearer ${token}` } : {}, body: form }, false);
     } catch {
-      throw new ApiClientError(0, 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาตรวจสอบการเชื่อมต่อ');
+      throw connectionError();
     }
   };
   let res = await doFetch();
