@@ -71,14 +71,14 @@ export default function PosPage() {
   const openingFloatSatang = Math.round(Number(openingFloat) * 100);
   const floatDiffers = Boolean(openPreview) && openingFloat !== "" && openingFloatSatang !== openPreview!.openingFloatExpected;
   const [floatReason, setFloatReason] = useState("");
-  const [approverEmail, setApproverEmail] = useState("");
+  const [approverUsername, setApproverUsername] = useState("");
   const [approverPassword, setApproverPassword] = useState("");
   const needsApproval = Boolean(openPreview?.needsApproval);
   const canOpenShift =
     openingFloat !== "" &&
     Boolean(openPreview) &&
     (!floatDiffers || floatReason.trim() !== "") &&
-    (!needsApproval || (approverEmail.trim() !== "" && approverPassword !== ""));
+    (!needsApproval || (approverUsername.trim() !== "" && approverPassword !== ""));
   const openShiftMutation = useMutation({
     mutationFn: () =>
       apiFetch("/shifts/sessions/open", {
@@ -87,7 +87,7 @@ export default function PosPage() {
           branchId,
           openingFloat: openingFloatSatang,
           ...(floatDiffers ? { openingFloatVarianceReason: floatReason.trim() } : {}),
-          ...(needsApproval ? { approverEmail: approverEmail.trim(), approverPassword } : {}),
+          ...(needsApproval ? { approverUsername: approverUsername.trim(), approverPassword } : {}),
         },
       }),
     onSuccess: () => {
@@ -265,13 +265,13 @@ export default function PosPage() {
         )}
         {needsApproval && (
           <div className="mb-3 rounded-md border border-amber-200 bg-amber-50 p-3">
-            <p className="mb-2 text-xs text-amber-800">วันนี้ไม่มีกะของคุณในตาราง — ให้ผู้จัดการสาขาหรือแอดมินกรอกอีเมลและรหัสผ่านเพื่ออนุมัติ</p>
+            <p className="mb-2 text-xs text-amber-800">วันนี้ไม่มีกะของคุณในตาราง — ให้ผู้จัดการสาขาหรือแอดมินกรอกชื่อผู้ใช้และรหัสผ่านเพื่ออนุมัติ</p>
             <input
               className="input mb-2"
-              value={approverEmail}
-              onChange={(e) => setApproverEmail(e.target.value)}
-              type="email"
-              placeholder="อีเมลผู้อนุมัติ"
+              value={approverUsername}
+              onChange={(e) => setApproverUsername(e.target.value)}
+              autoCapitalize="none"
+              placeholder="ชื่อผู้ใช้ของผู้อนุมัติ"
               autoComplete="off"
             />
             <input

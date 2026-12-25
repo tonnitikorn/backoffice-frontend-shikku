@@ -9,7 +9,7 @@ export function homePathFor(role: Role | undefined): string {
 export interface AuthUser {
   id: string;
   name: string;
-  email: string;
+  username: string;
   role: Role;
   branchIds: string[];
   active: boolean;

@@ -10,7 +10,7 @@ export default function LoginPage() {
   const router = useRouter();
   const setAuth = useAuthStore((s) => s.setAuth);
   const setPermissions = useAuthStore((s) => s.setPermissions);
-  const [email, setEmail] = useState("");
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -29,7 +29,7 @@ export default function LoginPage() {
     try {
       const data = await apiFetch<{ accessToken: string; refreshToken: string; user: AuthUser }>("/auth/login", {
         method: "POST",
-        body: { email, password },
+        body: { username, password },
       });
       setAuth(data);
       const me = await apiFetch<{ permissions: PermissionMap }>("/auth/me");
@@ -54,14 +54,16 @@ export default function LoginPage() {
 
         <form onSubmit={handleSubmit} className="card flex flex-col gap-4 p-6">
           <div>
-            <label className="label">อีเมล</label>
+            <label className="label">ชื่อผู้ใช้</label>
             <input
-              type="email"
               required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
               className="input"
-              placeholder="admin@shikkulens.local"
+              autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
             />
           </div>
           <div>

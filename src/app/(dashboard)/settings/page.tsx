@@ -10,7 +10,7 @@ import type { Branch, Role } from "@/lib/types";
 interface UserRow {
   id: string;
   name: string;
-  email: string;
+  username: string;
   role: Role;
   branchIds: string[];
   active: boolean;
@@ -339,7 +339,7 @@ function UsersPanel() {
           <thead>
             <tr>
               <th>ชื่อ</th>
-              <th>อีเมล</th>
+              <th>ชื่อผู้ใช้</th>
               <th>บทบาท</th>
               <th>สาขา</th>
               <th>สถานะ</th>
@@ -356,7 +356,7 @@ function UsersPanel() {
                     {u.name}
                     {isMe && <span className="badge-muted ml-2">คุณ</span>}
                   </td>
-                  <td>{u.email}</td>
+                  <td>{u.username}</td>
                   <td>{ROLE_LABEL[u.role] ?? u.role}</td>
                   <td className="text-xs">{u.role === "admin" ? "ทุกสาขา" : u.branchIds.map(branchName).join(", ") || "-"}</td>
                   <td>
@@ -418,12 +418,13 @@ function UsersPanel() {
 
 function UserFormModal({ user, branches, onClose, onSaved }: { user: UserRow | null; branches: Branch[]; onClose: () => void; onSaved: () => void }) {
   const [name, setName] = useState(user?.name ?? "");
-  const [email, setEmail] = useState(user?.email ?? "");
+  const [username, setUsername] = useState(user?.username ?? "");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<Role>(user?.role ?? "staff");
   const [branchIds, setBranchIds] = useState<string[]>(user?.branchIds ?? []);
   const [error, setError] = useState<string | null>(null);
 
+  const usernameOk = /^\S{3,}$/.test(username.trim());
   const passwordOk = user ? password.length === 0 || password.length >= 8 : password.length >= 8;
 
   const mutation = useMutation({
@@ -431,10 +432,10 @@ function UserFormModal({ user, branches, onClose, onSaved }: { user: UserRow | n
       if (user) {
         return apiFetch(`/users/${user.id}`, {
           method: "PATCH",
-          body: { name, role, branchIds, ...(password ? { password } : {}) },
+          body: { name, username: username.trim(), role, branchIds, ...(password ? { password } : {}) },
         });
       }
-      return apiFetch("/users", { method: "POST", body: { name, email, password, role, branchIds } });
+      return apiFetch("/users", { method: "POST", body: { name, username: username.trim(), password, role, branchIds } });
     },
     onSuccess: onSaved,
     onError: (err) => setError(errorMessage(err)),
@@ -449,7 +450,7 @@ function UserFormModal({ user, branches, onClose, onSaved }: { user: UserRow | n
           <button className="btn-secondary" onClick={onClose}>
             ยกเลิก
           </button>
-          <button className="btn-primary" disabled={!name || !email || !passwordOk || mutation.isPending} aria-busy={mutation.isPending} onClick={() => mutation.mutate()}>
+          <button className="btn-primary" disabled={!name || !usernameOk || !passwordOk || mutation.isPending} aria-busy={mutation.isPending} onClick={() => mutation.mutate()}>
             บันทึก
           </button>
         </>
@@ -457,8 +458,8 @@ function UserFormModal({ user, branches, onClose, onSaved }: { user: UserRow | n
     >
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <TextField label="ชื่อ" value={name} onChange={setName} className="sm:col-span-2" />
-        <Field label="อีเมล" className="sm:col-span-2">
-          <input type="email" className="input" value={email} disabled={Boolean(user)} onChange={(e) => setEmail(e.target.value)} />
+        <Field label="ชื่อผู้ใช้สำหรับเข้าสู่ระบบ (อย่างน้อย 3 ตัว ห้ามเว้นวรรค)" className="sm:col-span-2">
+          <input className="input" value={username} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={(e) => setUsername(e.target.value)} />
         </Field>
         <Field label={user ? "รหัสผ่านใหม่ (เว้นว่างถ้าไม่เปลี่ยน)" : "รหัสผ่าน (อย่างน้อย 8 ตัว)"} className="sm:col-span-2">
           <input type="password" className="input" value={password} onChange={(e) => setPassword(e.target.value)} />
