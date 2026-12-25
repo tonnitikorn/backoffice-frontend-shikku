@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/apiClient";
 import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
+import { SaveShiftImagesButton } from "@/components/SaveShiftImages";
 import { Modal, Notice, errorMessage } from "@/components/ui";
 
 export const CHANNEL_LABEL: Record<string, string> = {
@@ -21,7 +22,7 @@ export const BUCKET_LABEL: Record<string, string> = { store: "หน้าร้
 
 export const PAYMENT_LABEL: Record<string, string> = { cash: "เงินสด", transfer: "โอน", qr: "QR", platform: "Grab", online: "Online" };
 
-interface StockCountState {
+export interface StockCountState {
   shift: {
     _id: string;
     status: string;
@@ -75,7 +76,7 @@ export function useShiftStockCount(shiftId: string | undefined) {
 type RefLine = CountReference["lines"][number];
 
 /** "สายตาปกติ 99฿" → ["สายตาปกติ", "99 ฿"], like the two-line labels on the paper sheet. */
-function splitPrice(name: string): [string, string | null] {
+export function splitPrice(name: string): [string, string | null] {
   const m = name.match(/^(.*?)\s*(\d[\d,.]*)\s*฿$/);
   return m ? [m[1], `${m[2]} ฿`] : [name, null];
 }
@@ -83,7 +84,7 @@ function splitPrice(name: string): [string, string | null] {
 const signed = (n: number) => (n > 0 ? `+${n}` : String(n));
 
 /** The note written next to the "after" count on paper: ขาย 6 · grab 2 · แถม 2 · เติม 6. */
-function activityNote(r: RefLine | undefined) {
+export function activityNote(r: RefLine | undefined) {
   if (!r) return "";
   const parts = Object.entries(r.sold)
     .sort(([a], [b]) => (a === "store" ? -1 : b === "store" ? 1 : a.localeCompare(b)))
@@ -92,6 +93,17 @@ function activityNote(r: RefLine | undefined) {
   if (r.stockIn) parts.push(`เติม ${r.stockIn}`);
   if (r.otherOut) parts.push(`ออกอื่น ${r.otherOut}`);
   return parts.join(" · ");
+}
+
+/** How a count compares with what it should be. `diff` is undefined when there is nothing to compare or no count yet. */
+export function checkText(phase: "open" | "close", r: RefLine | undefined, counted: number | undefined): { text: string; diff?: number } {
+  const exp = phase === "open" ? r?.expectedBefore : r?.expectedAfter;
+  if (!r || exp === null || exp === undefined) return { text: phase === "open" ? "ไม่มีข้อมูลกะก่อน" : "ยังไม่ได้นับก่อนขาย" };
+  const moved = r.movedSincePrevious;
+  const base = phase === "open" ? `กะก่อน ${r.previousAfter}${moved ? ` (${signed(moved)})` : ""}` : `ควรเหลือ ${exp}`;
+  if (counted === undefined) return { text: base };
+  const diff = counted - exp;
+  return { text: base + (diff === 0 ? " ✓" : ` · ต่าง ${signed(diff)}`), diff };
 }
 
 /**
@@ -203,10 +215,8 @@ export function StockSheet({
             const [title, price] = splitPrice(g.name);
             const r = refOf(g._id);
             const exp = phase === "open" ? r?.expectedBefore : r?.expectedAfter;
-            const base = phase === "open" ? r?.previousAfter : r?.before;
-            const moved = phase === "open" ? r?.movedSincePrevious : undefined;
             const v = vals[g._id];
-            const diff = v !== undefined && v !== "" && exp !== null && exp !== undefined ? Number(v) - exp : null;
+            const { text: check, diff } = checkText(phase, r, v === undefined || v === "" ? undefined : Number(v));
             const note = phase === "close" ? activityNote(r) : "";
             return (
               <tr key={g._id} className="h-16">
@@ -231,14 +241,7 @@ export function StockSheet({
                     )}
                     <div className="min-w-0 flex-1 text-[11px] leading-snug">
                       {note && <p className="truncate text-zinc-700" title={note}>| {note}</p>}
-                      {exp !== null && exp !== undefined ? (
-                        <p className={diff ? "font-medium text-red-600" : "text-zinc-400"}>
-                          {phase === "open" ? `กะก่อน ${base}${moved ? ` (${signed(moved)})` : ""}` : `ควรเหลือ ${exp}`}
-                          {diff === null ? "" : diff === 0 ? " ✓" : ` · ต่าง ${signed(diff)}`}
-                        </p>
-                      ) : (
-                        <p className="text-zinc-300">{phase === "open" ? "ไม่มีข้อมูลกะก่อน" : "ยังไม่ได้นับก่อนขาย"}</p>
-                      )}
+                      <p className={diff ? "font-medium text-red-600" : exp === null || exp === undefined ? "text-zinc-300" : "text-zinc-400"}>{check}</p>
                     </div>
                   </div>
                 </td>
@@ -324,7 +327,7 @@ export function StockSheet({
   );
 }
 
-interface ShiftSummary {
+export interface ShiftSummary {
   shift: {
     status: string;
     branch: { name: string };
@@ -396,25 +399,23 @@ export function ShiftSummaryView({ shiftId }: { shiftId: string }) {
   const { shift, totals } = d;
   const lens = d.salesLines.filter((l) => l.isLens);
   const other = d.salesLines.filter((l) => !l.isLens);
-  const hasNonStore = totals.byBucket.grab !== 0 || totals.byBucket.online !== 0;
   const stockVariance = d.stock.filter((s) => s.variance !== null && s.variance !== 0);
-  const storeAmount = (rows: ShiftSummary["salesLines"]) => rows.filter((r) => r.channel === "store").reduce((s, r) => s + r.amount, 0);
-  const totalParts = [totals.lensAmount, totals.otherAmount].filter(Boolean);
-  const storeParts = [storeAmount(lens), storeAmount(other)].filter(Boolean);
 
   return (
     <div className="flex flex-col gap-5 text-sm">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div>
           <p className="text-base font-semibold text-zinc-900">
-            {shift.user?.name} · {shift.shiftDefinition ? `${shift.shiftDefinition.name} (${shift.shiftDefinition.startTime}–${shift.shiftDefinition.endTime})` : "นอกตารางกะ"}
+            {shiftPerson(shift)}
           </p>
           <p className="text-xs text-zinc-500">
-            {shift.branch?.name} · เปิด {formatDateTime(shift.openedAt)}
-            {shift.closedAt ? ` · ปิด ${formatDateTime(shift.closedAt)}` : " · ยังเปิดอยู่"}
+            {shiftPlace(shift)}
           </p>
         </div>
-        <p className="text-xs text-zinc-500">{query.isFetching ? "กำลังอัปเดตยอดล่าสุด..." : `เงินทอนตั้งต้น ฿${formatMoney(shift.openingFloat)}`}</p>
+        <div className="flex items-center gap-3">
+          <p className="text-xs text-zinc-500">{query.isFetching ? "กำลังอัปเดตยอดล่าสุด..." : `เงินทอนตั้งต้น ฿${formatMoney(shift.openingFloat)}`}</p>
+          <SaveShiftImagesButton shiftId={shiftId} />
+        </div>
       </div>
 
       <section className="rounded-lg border border-zinc-200 bg-white px-4 pt-3 pb-5 shadow-sm">
@@ -448,10 +449,9 @@ export function ShiftSummaryView({ shiftId }: { shiftId: string }) {
 
         {d.salesLines.length > 0 && (
           <div className="mt-6 flex flex-col items-center gap-4">
-            <NotebookFormula label="ยอดทั้งหมด" parts={totals.cartDiscount ? [...totalParts, -totals.cartDiscount] : totalParts} total={totals.grossTotal} />
-            {hasNonStore && storeParts.length > 0 && (
-              <NotebookFormula label="ยอดที่ต้องโอน (หน้าร้าน ไม่รวม online/grab)" parts={storeParts} total={storeParts.reduce((s, n) => s + n, 0)} />
-            )}
+            {notebookFormulas(d).map((f) => (
+              <NotebookFormula key={f.label} {...f} />
+            ))}
           </div>
         )}
       </section>
@@ -532,14 +532,35 @@ export function ShiftSummaryView({ shiftId }: { shiftId: string }) {
   );
 }
 
+export const shiftPerson = (shift: ShiftSummary["shift"]) =>
+  `${shift.user?.name} · ${shift.shiftDefinition ? `${shift.shiftDefinition.name} (${shift.shiftDefinition.startTime}–${shift.shiftDefinition.endTime})` : "นอกตารางกะ"}`;
+
+export const shiftPlace = (shift: ShiftSummary["shift"]) =>
+  `${shift.branch?.name} · เปิด ${formatDateTime(shift.openedAt)}${shift.closedAt ? ` · ปิด ${formatDateTime(shift.closedAt)}` : " · ยังเปิดอยู่"}`;
+
+/** The boxed sums at the foot of the notebook page. */
+export function notebookFormulas({ salesLines, totals }: ShiftSummary): { label: string; parts: number[]; total: number }[] {
+  if (salesLines.length === 0) return [];
+  const parts = [totals.lensAmount, totals.otherAmount].filter(Boolean);
+  const formulas = [{ label: "ยอดทั้งหมด", parts: totals.cartDiscount ? [...parts, -totals.cartDiscount] : parts, total: totals.grossTotal }];
+  const storeAmount = (isLens: boolean) => salesLines.filter((r) => r.isLens === isLens && r.channel === "store").reduce((s, r) => s + r.amount, 0);
+  const storeParts = [storeAmount(true), storeAmount(false)].filter(Boolean);
+  if ((totals.byBucket.grab !== 0 || totals.byBucket.online !== 0) && storeParts.length > 0) {
+    formulas.push({ label: "ยอดที่ต้องโอน (หน้าร้าน ไม่รวม online/grab)", parts: storeParts, total: storeParts.reduce((s, n) => s + n, 0) });
+  }
+  return formulas;
+}
+
+export const formulaText = (parts: number[]) => parts.map((p, i) => (i === 0 ? baht(p) : p < 0 ? ` − ${baht(-p)}` : ` + ${baht(p)}`)).join("");
+
 /** Whole baht like the notebook ("1,090"), keeping satang only when there are any. */
-const baht = (satang: number) => formatMoney(satang).replace(/\.00$/, "");
+export const baht = (satang: number) => formatMoney(satang).replace(/\.00$/, "");
 
 /** "27/09/69" — the date as written at the top of the notebook page. */
-const notebookDate = (iso: string) => new Date(iso).toLocaleDateString("th-TH", { day: "2-digit", month: "2-digit", year: "2-digit" });
+export const notebookDate = (iso: string) => new Date(iso).toLocaleDateString("th-TH", { day: "2-digit", month: "2-digit", year: "2-digit" });
 
 /** Row label as written on paper, always with the unit price: "ปกติ (99)", "Grab ปกติ (99)", "แถม ตลับ (0)". */
-function notebookLabel(r: ShiftSummary["salesLines"][number]) {
+export function notebookLabel(r: ShiftSummary["salesLines"][number]) {
   const [title] = splitPrice(r.groupName);
   const channel = r.channel === "store" ? "" : `${CHANNEL_LABEL[r.channel] ?? r.channel} `;
   return `${channel}${r.unitPrice === 0 ? "แถม " : ""}${title} (${baht(r.unitPrice)})`;
@@ -601,12 +622,11 @@ function NotebookGap() {
 }
 
 function NotebookFormula({ label, parts, total }: { label: string; parts: number[]; total: number }) {
-  const expr = parts.map((p, i) => (i === 0 ? baht(p) : p < 0 ? ` − ${baht(-p)}` : ` + ${baht(p)}`)).join("");
   return (
     <div className="text-center">
       <p className="mb-1 text-xs text-zinc-500">{label}</p>
       <p className="inline-block rounded border-2 border-rose-400 px-5 py-1.5 text-base tabular-nums text-zinc-900">
-        {parts.length > 1 && <span>{expr} = </span>}
+        {parts.length > 1 && <span>{formulaText(parts)} = </span>}
         <span className="font-semibold">{baht(total)}</span>
       </p>
     </div>

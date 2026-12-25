@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/apiClient";
 import { useAuthStore } from "@/lib/authStore";
 import { ActiveBadge, ConfirmDialog, EmptyRow, Field, Modal, PageHeader, Tabs, TextField, errorMessage } from "@/components/ui";
+import { useMyBranches } from "@/components/BranchChoice";
 import type { Branch, Role } from "@/lib/types";
 
 interface UserRow {
@@ -515,6 +516,7 @@ interface StockGroup {
   productIds: string[];
   powerFilter: "any" | "plano" | "non_plano";
   unitLabel: string;
+  branchIds?: string[];
   active: boolean;
 }
 interface ProductOption {
@@ -533,6 +535,7 @@ function StockGroupsPanel() {
     queryKey: ["stock-count-groups", "ungrouped"],
     queryFn: () => apiFetch<{ items: ProductOption[] }>("/stock-count-groups/ungrouped-products"),
   });
+  const branches = useMyBranches();
   const [editing, setEditing] = useState<StockGroup | "new" | null>(null);
   const [deleting, setDeleting] = useState<StockGroup | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -582,12 +585,13 @@ function StockGroupsPanel() {
               <th>ค่าสายตา</th>
               <th className="text-right">สินค้า</th>
               <th>หน่วย</th>
+              <th>สาขา</th>
               <th>สถานะ</th>
               <th className="text-right">จัดการ</th>
             </tr>
           </thead>
           <tbody>
-            {groups.length === 0 && <EmptyRow colSpan={7} text="ยังไม่มีกลุ่ม — กด “สร้างกลุ่มเริ่มต้นจากสินค้าที่มี” เพื่อเริ่มจากใบนับแบบร้าน" />}
+            {groups.length === 0 && <EmptyRow colSpan={8} text="ยังไม่มีกลุ่ม — กด “สร้างกลุ่มเริ่มต้นจากสินค้าที่มี” เพื่อเริ่มจากใบนับแบบร้าน" />}
             {groups.map((g) => (
               <tr key={g._id}>
                 <td className="tabular-nums text-zinc-400">{g.sortOrder}</td>
@@ -595,6 +599,7 @@ function StockGroupsPanel() {
                 <td>{POWER_LABEL[g.powerFilter]}</td>
                 <td className="text-right tabular-nums">{g.productIds.length}</td>
                 <td>{g.unitLabel}</td>
+                <td>{g.branchIds?.length ? g.branchIds.map((id) => branches?.find((b) => b._id === id)?.name ?? "-").join(", ") : "ทุกสาขา"}</td>
                 <td>
                   <ActiveBadge active={g.active} />
                 </td>
@@ -654,6 +659,8 @@ function StockGroupFormModal({ group, nextSortOrder, onClose, onSaved }: { group
   const [powerFilter, setPowerFilter] = useState<StockGroup["powerFilter"]>(group?.powerFilter ?? "any");
   const [unitLabel, setUnitLabel] = useState(group?.unitLabel ?? "คู่");
   const [selected, setSelected] = useState<Set<string>>(new Set(group?.productIds ?? []));
+  const branches = useMyBranches();
+  const [branchIds, setBranchIds] = useState<string[]>(group?.branchIds ?? []);
   const [search, setSearch] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -662,7 +669,7 @@ function StockGroupFormModal({ group, nextSortOrder, onClose, onSaved }: { group
 
   const saveMutation = useMutation({
     mutationFn: () => {
-      const body = { name, sortOrder: Number(sortOrder) || 0, powerFilter, unitLabel, productIds: [...selected] };
+      const body = { name, sortOrder: Number(sortOrder) || 0, powerFilter, unitLabel, branchIds, productIds: [...selected] };
       return group ? apiFetch(`/stock-count-groups/${group._id}`, { method: "PATCH", body }) : apiFetch("/stock-count-groups", { method: "POST", body });
     },
     onSuccess: onSaved,
@@ -687,7 +694,7 @@ function StockGroupFormModal({ group, nextSortOrder, onClose, onSaved }: { group
           <button className="btn-secondary" onClick={onClose}>
             ยกเลิก
           </button>
-          <button className="btn-primary" disabled={!name || selected.size === 0 || saveMutation.isPending} aria-busy={saveMutation.isPending} onClick={() => saveMutation.mutate()}>
+          <button className="btn-primary" disabled={!name || saveMutation.isPending} aria-busy={saveMutation.isPending} onClick={() => saveMutation.mutate()}>
             บันทึก
           </button>
         </>
@@ -708,7 +715,17 @@ function StockGroupFormModal({ group, nextSortOrder, onClose, onSaved }: { group
             ))}
           </select>
         </Field>
-        <Field label={`สินค้าในกลุ่ม (${selected.size} รายการ)`}>
+        <Field label="นับที่สาขา (ไม่เลือก = ทุกสาขา)">
+          <div className="flex flex-wrap gap-x-5 gap-y-2">
+            {branches?.map((b) => (
+              <label key={b._id} className="flex cursor-pointer items-center gap-2 text-sm">
+                <input type="checkbox" checked={branchIds.includes(b._id)} onChange={(e) => setBranchIds((prev) => (e.target.checked ? [...prev, b._id] : prev.filter((id) => id !== b._id)))} />
+                {b.name}
+              </label>
+            ))}
+          </div>
+        </Field>
+        <Field label={`สินค้าในกลุ่ม (${selected.size} รายการ — เว้นว่างได้ถ้านับอย่างเดียว)`}>
           <div className="mb-2 flex gap-2">
             <input className="input flex-1" placeholder="ค้นหาสินค้า" value={search} onChange={(e) => setSearch(e.target.value)} />
             <button type="button" className="btn-secondary" onClick={() => setSelected((prev) => new Set([...prev, ...visible.map((p) => p._id)]))}>

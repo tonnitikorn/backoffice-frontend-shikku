@@ -12,6 +12,7 @@ import { ApprovedShiftsPanel } from "./approved-report";
 import { CloseShiftPanel } from "@/components/CloseShift";
 import { SchedulePanel, type ScheduleEntry } from "@/components/ShiftSchedule";
 import { BranchChangeRequests, useBranchChangeRequests } from "@/components/ShiftBranchChange";
+import { SaveShiftImagesButton } from "@/components/SaveShiftImages";
 import { ShiftSummaryModal } from "@/components/ShiftStock";
 
 interface ShiftSessionRow {
@@ -104,6 +105,9 @@ function CloseShiftTab() {
     return (
       <>
         <Notice>ปิดกะเรียบร้อย รอผู้จัดการอนุมัติ</Notice>
+        <div className="flex justify-center">
+          <SaveShiftImagesButton shiftId={closedShiftId} />
+        </div>
         {canRelease && (
           <button className="btn-secondary self-center" onClick={release}>
             เลือกสาขาสำหรับกะถัดไป

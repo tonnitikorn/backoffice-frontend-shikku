@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/apiClient";
 import { bahtToSatang, formatDateTime, formatMoney } from "@/lib/format";
 import { TextField, errorMessage } from "@/components/ui";
+import { SaveShiftImagesButton } from "@/components/SaveShiftImages";
 import { ShiftSummaryModal, StockSheet, useShiftStockCount } from "@/components/ShiftStock";
 
 interface ClosableShift {
@@ -76,9 +77,12 @@ export function CloseShiftPanel({ branchId, shift, onClosed }: { branchId: strin
         <p className="text-sm text-zinc-500">
           เปิดกะเมื่อ {formatDateTime(shift.openedAt)} · เงินทอนตั้งต้น ฿{formatMoney(shift.openingFloat)}
         </p>
-        <button className="btn-secondary" onClick={() => setShowSummary(true)}>
-          ดูสรุปกะ
-        </button>
+        <div className="flex items-start gap-2">
+          {(closeCounted || !usesStockSheet) && <SaveShiftImagesButton shiftId={shift._id} className="btn-secondary" />}
+          <button className="btn-secondary" onClick={() => setShowSummary(true)}>
+            ดูสรุปกะ
+          </button>
+        </div>
       </div>
       {usesStockSheet && (
         <StepCard
