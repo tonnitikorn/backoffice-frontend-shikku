@@ -61,7 +61,7 @@ export default function PosPage() {
   const openPreviewQuery = useQuery({
     queryKey: ["shift-open-preview", branchId],
     queryFn: () =>
-      apiFetch<{ openingFloatExpected: number; hasSchedule: boolean; needsApproval: boolean }>("/shifts/sessions/open-preview", {
+      apiFetch<{ openingFloatExpected: number }>("/shifts/sessions/open-preview", {
         query: { branchId },
       }),
     enabled: Boolean(branchId) && !shiftQuery.isLoading && !shiftQuery.data?.item,
@@ -72,14 +72,10 @@ export default function PosPage() {
   const openingFloatSatang = Math.round(Number(openingFloat) * 100);
   const floatDiffers = Boolean(openPreview) && openingFloat !== "" && openingFloatSatang !== openPreview!.openingFloatExpected;
   const [floatReason, setFloatReason] = useState("");
-  const [approverUsername, setApproverUsername] = useState("");
-  const [approverPassword, setApproverPassword] = useState("");
-  const needsApproval = Boolean(openPreview?.needsApproval);
   const canOpenShift =
     openingFloat !== "" &&
     Boolean(openPreview) &&
-    (!floatDiffers || floatReason.trim() !== "") &&
-    (!needsApproval || (approverUsername.trim() !== "" && approverPassword !== ""));
+    (!floatDiffers || floatReason.trim() !== "");
   const openShiftMutation = useMutation({
     mutationFn: () =>
       apiFetch("/shifts/sessions/open", {
@@ -88,11 +84,9 @@ export default function PosPage() {
           branchId,
           openingFloat: openingFloatSatang,
           ...(floatDiffers ? { openingFloatVarianceReason: floatReason.trim() } : {}),
-          ...(needsApproval ? { approverUsername: approverUsername.trim(), approverPassword } : {}),
         },
       }),
     onSuccess: () => {
-      setApproverPassword("");
       setFloatReason("");
       setOpeningFloat(null);
       qc.invalidateQueries({ queryKey: ["current-shift", branchId] });
@@ -271,27 +265,6 @@ export default function PosPage() {
               placeholder="เช่น นับแล้วขาด 20 บาท"
             />
           </>
-        )}
-        {needsApproval && (
-          <div className="mb-3 rounded-md border border-amber-200 bg-amber-50 p-3">
-            <p className="mb-2 text-xs text-amber-800">วันนี้ไม่มีกะของคุณในตาราง — ให้ผู้จัดการสาขาหรือเจ้าของร้านกรอกชื่อผู้ใช้และรหัสผ่านเพื่ออนุมัติ</p>
-            <input
-              className="input mb-2"
-              value={approverUsername}
-              onChange={(e) => setApproverUsername(e.target.value)}
-              autoCapitalize="none"
-              placeholder="ชื่อผู้ใช้ของผู้อนุมัติ"
-              autoComplete="off"
-            />
-            <input
-              className="input"
-              value={approverPassword}
-              onChange={(e) => setApproverPassword(e.target.value)}
-              type="password"
-              placeholder="รหัสผ่านผู้อนุมัติ"
-              autoComplete="new-password"
-            />
-          </div>
         )}
         <button
           className="btn-primary w-full"
