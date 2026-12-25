@@ -116,6 +116,7 @@ export function StockSheet({
   const [after, setAfter] = useState<Record<string, string> | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
 
   const saved = (phase: "open" | "close") => Object.fromEntries((data?.[phase]?.lines ?? []).map((l) => [l.groupId, String(l.countedQty)]));
   const beforeVals = before ?? saved("open");
@@ -146,6 +147,26 @@ export function StockSheet({
     },
     onError: (err) => setError(errorMessage(err)),
   });
+
+  /** Fills the still-empty "after" boxes with what should be left. Numbers already typed are real counts, so they stay. */
+  async function syncAfter() {
+    setError(null);
+    setSyncing(true);
+    // Fetch again first: bills may have come in since this sheet was opened.
+    const res = await query.refetch();
+    setSyncing(false);
+    if (res.isError || !res.data) return setError(errorMessage(res.error));
+    const savedClose = Object.fromEntries((res.data.close?.lines ?? []).map((l) => [l.groupId, String(l.countedQty)]));
+    const lines = res.data.reference?.lines ?? [];
+    setAfter((prev) => {
+      const next = { ...(prev ?? savedClose) };
+      for (const l of lines) {
+        const empty = next[l.groupId] === undefined || next[l.groupId] === "";
+        if (empty && l.expectedAfter !== null && l.expectedAfter >= 0) next[l.groupId] = String(l.expectedAfter);
+      }
+      return next;
+    });
+  }
 
   if (query.isLoading) return <Notice>กำลังโหลด...</Notice>;
   if (groups.length === 0) return <Notice>ยังไม่ได้ตั้งค่ากลุ่มนับสต๊อก (เจ้าของร้านตั้งได้ที่ ตั้งค่าระบบ → กลุ่มนับสต๊อก)</Notice>;
@@ -233,8 +254,21 @@ export function StockSheet({
     const doc = data?.[phase];
     const vals = phase === "open" ? beforeVals : afterVals;
     const n = mismatches(phase);
+    const canSync = groups.some((g) => (vals[g._id] ?? "") === "" && (refOf(g._id)?.expectedAfter ?? -1) >= 0);
     return (
       <div className="flex flex-wrap items-center gap-2">
+        {editable && phase === "close" && (
+          <button
+            type="button"
+            className="btn-secondary btn-sm"
+            title={data?.open ? "ใส่ยอดที่ควรเหลือในช่องที่ยังว่าง" : "ต้องบันทึก Stock ก่อนขายก่อน"}
+            disabled={!canSync || syncing || mutation.isPending}
+            aria-busy={syncing}
+            onClick={syncAfter}
+          >
+            {syncing ? "กำลังดึงยอด..." : "Sync ยอดที่ควรเหลือ"}
+          </button>
+        )}
         {editable && (
           <button className="btn-primary btn-sm" disabled={!complete(vals) || mutation.isPending} aria-busy={mutation.isPending && mutation.variables === phase} onClick={() => mutation.mutate(phase)}>
             {mutation.isPending && mutation.variables === phase ? "กำลังบันทึก..." : doc ? "บันทึกใหม่" : phase === "open" ? "บันทึก Stock ก่อนขาย" : "บันทึก Stock หลังขาย"}

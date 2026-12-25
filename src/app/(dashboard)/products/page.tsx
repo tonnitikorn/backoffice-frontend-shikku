@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/apiClient";
 import { useAuthStore } from "@/lib/authStore";
@@ -11,6 +11,7 @@ import { AddColorsModal, BranchPicker, BulkProductModal, PowersInput, StockGrid,
 import { useEffectiveBranchId } from "@/lib/useEffectiveBranch";
 import { ImportProductsModal } from "./import-products";
 import { ProductImages } from "./product-images";
+import { Chip } from "../pos/product-grid";
 
 const UNITS = [
   { value: "piece", label: "ชิ้น" },
@@ -74,6 +75,7 @@ function ProductsPanel() {
   const isAdmin = useAuthStore((s) => s.user?.role === "admin");
   const [selected, setSelected] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [categoryId, setCategoryId] = useState(""); // "" = all, "none" = products without a category
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
 
@@ -81,6 +83,24 @@ function ProductsPanel() {
     queryKey: ["products", search],
     queryFn: () => apiFetch<{ items: Product[] }>("/products", { query: { q: search } }),
   });
+  // The chips come from the full list, so they stay put while searching.
+  const allQuery = useQuery({
+    queryKey: ["products", ""],
+    queryFn: () => apiFetch<{ items: Product[] }>("/products", { query: { q: "" } }),
+  });
+  const categories = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of allQuery.data?.items ?? []) if (refId(p.categoryId)) map.set(refId(p.categoryId), refName(p.categoryId) ?? "-");
+    return [...map].sort((a, b) => a[1].localeCompare(b[1], "th"));
+  }, [allQuery.data]);
+  const hasUncategorised = allQuery.data?.items.some((p) => !refId(p.categoryId)) ?? false;
+  const visible = productsQuery.data?.items.filter((p) => !categoryId || refId(p.categoryId) === (categoryId === "none" ? "" : categoryId));
+
+  // Same as the POS: switching category starts a fresh browse, so a leftover search cannot hide it.
+  function pickCategory(id: string) {
+    setCategoryId(id);
+    setSearch("");
+  }
 
   return (
     <>
@@ -98,10 +118,27 @@ function ProductsPanel() {
         )}
       </div>
 
+      <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 xl:grid-cols-8">
+        <Chip active={categoryId === ""} onClick={() => pickCategory("")}>
+          ทั้งหมด
+        </Chip>
+        {categories.map(([id, name]) => (
+          <Chip key={id} active={categoryId === id} onClick={() => pickCategory(id)}>
+            {name}
+          </Chip>
+        ))}
+        {hasUncategorised && (
+          <Chip active={categoryId === "none"} onClick={() => pickCategory("none")}>
+            ไม่ระบุหมวด
+          </Chip>
+        )}
+      </div>
+
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
         <div className="card overflow-hidden lg:col-span-1">
-          {productsQuery.data?.items.length === 0 && <p className="p-6 text-center text-sm text-zinc-400">ยังไม่มีสินค้า</p>}
-          {productsQuery.data?.items.map((p) => (
+          {productsQuery.isLoading && <p className="p-6 text-center text-sm text-zinc-400">กำลังโหลดสินค้า...</p>}
+          {visible?.length === 0 && <p className="p-6 text-center text-sm text-zinc-400">{search || categoryId ? "ไม่พบสินค้า" : "ยังไม่มีสินค้า"}</p>}
+          {visible?.map((p) => (
             <button
               key={p._id}
               onClick={() => setSelected(p._id)}

@@ -194,7 +194,7 @@ export function ProductGrid({ branchId, onAdd }: { branchId: string; onAdd: AddT
   );
 }
 
-function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+export function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
     <button
       type="button"
