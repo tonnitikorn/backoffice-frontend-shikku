@@ -118,6 +118,8 @@ export interface ShiftSession {
   closingCashCounted?: number;
   closingTransferCounted?: number;
   cashVariance?: number;
+  /** Opened at the wrong branch: a move is waiting for approval and nothing can be sold. */
+  branchChange?: { toBranchId: string; reason?: string; requestedAt: string };
 }
 
 export interface Sale {

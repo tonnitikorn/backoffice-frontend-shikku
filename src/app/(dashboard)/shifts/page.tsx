@@ -11,6 +11,7 @@ import type { Branch } from "@/lib/types";
 import { ApprovedShiftsPanel } from "./approved-report";
 import { CloseShiftPanel } from "@/components/CloseShift";
 import { SchedulePanel, type ScheduleEntry } from "@/components/ShiftSchedule";
+import { BranchChangeRequests, useBranchChangeRequests } from "@/components/ShiftBranchChange";
 import { ShiftSummaryModal } from "@/components/ShiftStock";
 
 interface ShiftSessionRow {
@@ -28,12 +29,13 @@ type TabKey = "my" | "close" | "pending" | "approved" | "schedule";
 export default function ShiftsPage() {
   const role = useAuthStore((s) => s.user?.role);
   const [tab, setTab] = useState<TabKey>("my");
+  const waiting = useBranchChangeRequests().data?.items.length ?? 0;
 
   const items: { key: TabKey; label: string }[] = [
     { key: "my", label: "กะของฉัน" },
     { key: "close", label: "กะปัจจุบัน / ปิดกะ" },
   ];
-  if (role === "admin" || role === "branch_manager") items.push({ key: "pending", label: "รออนุมัติ" });
+  if (role === "admin" || role === "branch_manager") items.push({ key: "pending", label: waiting > 0 ? `รออนุมัติ (${waiting})` : "รออนุมัติ" });
   // The owner's report; the backend refuses other roles too.
   if (role === "admin") items.push({ key: "approved", label: "รายงานกะที่อนุมัติแล้ว" }, { key: "schedule", label: "จัดตารางกะ" });
 
@@ -137,6 +139,7 @@ function PendingPanel() {
 
   return (
     <>
+      <BranchChangeRequests />
       {error && <p className="error-text">{error}</p>}
       <div className="table-wrap">
         <table className="data-table">

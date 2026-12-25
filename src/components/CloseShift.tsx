@@ -48,6 +48,7 @@ export function CloseShiftPanel({ branchId, shift, onClosed }: { branchId: strin
     },
     onSuccess: () => {
       onClosed();
+      qc.setQueriesData({ queryKey: ["my-open-shift"] }, { item: null }); // or StaffBranchGate would pull staff back here
       qc.invalidateQueries({ queryKey: ["current-shift", branchId] });
       qc.invalidateQueries({ queryKey: ["shift-open-preview", branchId] });
       qc.invalidateQueries({ queryKey: ["shift-summary", shift._id] });

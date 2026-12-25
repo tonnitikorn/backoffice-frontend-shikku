@@ -10,6 +10,9 @@ import type { ProductSku, ShiftSession, Customer } from "@/lib/types";
 import { Modal } from "@/components/ui";
 import { ShiftSummaryModal, StockSheet, useShiftStockCount } from "@/components/ShiftStock";
 import { CloseShiftPanel } from "@/components/CloseShift";
+import { BranchButtons, useMyBranches } from "@/components/BranchChoice";
+import { BranchChangeWaiting, WrongBranchButton } from "@/components/ShiftBranchChange";
+import { useAuthStore } from "@/lib/authStore";
 import { PAY_METHODS, PAY_METHOD_LABEL, channelOf, keepForChannel, type PayMethod } from "./pay-method";
 import { ProductGrid } from "./product-grid";
 import { SoldItemsModal, soldItemsKey } from "./sold-items";
@@ -49,6 +52,11 @@ interface PaymentLine {
 export default function PosPage() {
   const branchId = useEffectiveBranchId();
   const { release } = useReleaseWorkBranch();
+  const setSelectedBranchId = useAuthStore((s) => s.setSelectedBranchId);
+  const myBranches = useMyBranches();
+  // The branch tapped for the shift about to be opened. A remembered branch does not count: it must be chosen each time.
+  const [pickedBranch, setPickedBranch] = useState<string | null>(null);
+  const branchChosen = Boolean(branchId) && (myBranches?.length === 1 || pickedBranch === branchId);
   const qc = useQueryClient();
   const online = useIsOnline();
 
@@ -87,6 +95,7 @@ export default function PosPage() {
         },
       }),
     onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["my-open-shift"] });
       setFloatReason("");
       setOpeningFloat(null);
       qc.invalidateQueries({ queryKey: ["current-shift", branchId] });
@@ -226,10 +235,30 @@ export default function PosPage() {
     setCountPhase("close");
   }
 
-  if (!branchId) return <p className="text-sm text-zinc-500">กรุณาเลือกสาขาจากแถบด้านบนก่อนใช้งาน POS</p>;
+  function pickBranch(id: string) {
+    // Drop a remembered "own shift" first, or staff could be pulled back to a branch whose shift is already closed.
+    qc.invalidateQueries({ queryKey: ["my-open-shift"] });
+    setPickedBranch(id);
+    setSelectedBranchId(id);
+    setOpeningFloat(null);
+    setFloatReason("");
+    openShiftMutation.reset();
+  }
+
+  /** The shift now belongs to another branch: follow it there. */
+  function followShift(toBranchId: string) {
+    setCart([]); // prices and stock were looked up at the old branch
+    qc.invalidateQueries({ queryKey: ["current-shift"] });
+    qc.invalidateQueries({ queryKey: ["my-open-shift"] });
+    qc.invalidateQueries({ queryKey: ["shift-stock-count"] });
+    setSelectedBranchId(toBranchId);
+  }
+
   if (shiftQuery.isLoading) return <p className="text-sm text-zinc-500">กำลังตรวจสอบสถานะกะ...</p>;
 
-  if (!shift) {
+  const branchName = myBranches?.find((b) => b._id === branchId)?.name ?? "";
+
+  if (!branchId || !shift) {
     return (
       <div className="card mx-auto mt-8 w-full max-w-sm p-6">
         {closedShiftId && (
@@ -237,12 +266,19 @@ export default function PosPage() {
             shiftId={closedShiftId}
             onClose={() => {
               setClosedShiftId(null);
+              setPickedBranch(null); // the next shift asks for its branch again
               release();
             }}
           />
         )}
         <h2 className="text-base font-semibold text-zinc-900">เปิดกะก่อนเริ่มขาย</h2>
-        <p className="mt-1 mb-5 text-sm text-zinc-500">นับเงินทอนในลิ้นชักแล้วกรอกยอดเพื่อเริ่มกะ</p>
+        <p className="mt-1 mb-5 text-sm text-zinc-500">เลือกสาขาที่ทำงานวันนี้ แล้วนับเงินทอนในลิ้นชัก</p>
+        <p className="label">สาขา</p>
+        <div className="mb-5">
+          <BranchButtons branches={myBranches ?? []} value={branchChosen ? branchId! : null} onPick={pickBranch} />
+        </div>
+        {branchChosen && (
+          <>
         <label className="label">เงินทอนตั้งต้น (บาท)</label>
         <input
           className="input mb-1"
@@ -272,14 +308,30 @@ export default function PosPage() {
           aria-busy={openShiftMutation.isPending}
           onClick={() => openShiftMutation.mutate()}
         >
-          เปิดกะ
+          เปิดกะที่{branchName}
         </button>
         {openShiftMutation.isError && (
           <p className="mt-2 error-text">
             {openShiftMutation.error instanceof ApiClientError ? openShiftMutation.error.message : "เกิดข้อผิดพลาด"}
           </p>
         )}
+          </>
+        )}
       </div>
+    );
+  }
+
+  if (shift.branchChange) {
+    return (
+      <BranchChangeWaiting
+        key={shift._id}
+        shift={shift}
+        onMoved={followShift}
+        onRefused={() => {
+          setMessage("กะนี้อยู่สาขาเดิม คำขอเปลี่ยนสาขาถูกยกเลิกหรือไม่ได้รับอนุมัติ");
+          qc.invalidateQueries({ queryKey: ["current-shift", branchId] });
+        }}
+      />
     );
   }
 
@@ -300,6 +352,7 @@ export default function PosPage() {
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-3">
+          <span className="rounded-lg bg-primary-100 px-3 py-1.5 text-base font-bold text-primary-900">{branchName}</span>
           <span className="text-sm text-zinc-500">
             กะวันที่ <span className="font-semibold text-zinc-900">{formatDate(shift.openedAt)}</span>
             <span className="ml-1 text-zinc-400">
@@ -308,6 +361,7 @@ export default function PosPage() {
           </span>
         </div>
         <div className="flex flex-wrap gap-2">
+          <WrongBranchButton shift={shift} onMoved={followShift} />
           <CountButton label="Stock ก่อนขาย" done={Boolean(stockCountQuery.data?.open)} onClick={() => setCountPhase("open")} />
           <button className="btn-secondary" onClick={() => setSoldItemsOpen(true)}>
             ขายอะไรไปแล้ว

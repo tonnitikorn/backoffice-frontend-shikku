@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useAuthHydrated, useAuthStore } from "@/lib/authStore";
 import { BranchSelector } from "@/components/BranchSelector";
+import { useBranchChangeRequests } from "@/components/ShiftBranchChange";
 import { StaffBranchGate } from "@/components/StaffBranchGate";
 import { OnlineStatusBanner } from "@/components/OnlineStatusBanner";
 import { NavIcon, type NavIconName } from "@/components/NavIcon";
@@ -97,6 +98,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const router = useRouter();
   const pathname = usePathname();
   const { accessToken, user, clear } = useAuthStore();
+  const branchChanges = useBranchChangeRequests().data?.items.length ?? 0;
   const hydrated = useAuthHydrated();
   const [menuOpen, setMenuOpen] = useState(false);
   const autoCollapse = useMediaQuery(AUTO_COLLAPSE_QUERY);
@@ -177,6 +179,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 >
                   <NavIcon name={item.icon} className={rail ? "h-6 w-6" : "h-5 w-5"} />
                   {!rail && <span className="truncate">{item.label}</span>}
+                  {item.href === "/shifts" && branchChanges > 0 && (
+                    <span className={`flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-xs font-semibold text-white ${rail ? "absolute top-1 right-1" : "ml-auto"}`} title="คำขอเปลี่ยนสาขารออนุมัติ">
+                      {branchChanges}
+                    </span>
+                  )}
                 </Link>
               );
             })}
