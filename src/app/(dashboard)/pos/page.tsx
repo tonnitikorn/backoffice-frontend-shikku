@@ -1,15 +1,16 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, ApiClientError } from "@/lib/apiClient";
 import { useEffectiveBranchId, useReleaseWorkBranch } from "@/lib/useEffectiveBranch";
 import { useIsOnline } from "@/components/OnlineStatusBanner";
 import { formatDate, formatMoney } from "@/lib/format";
-import type { ProductSku, ShiftSession, Customer } from "@/lib/types";
+import type { ProductSku, Sale, ShiftSession, Customer } from "@/lib/types";
 import { Modal } from "@/components/ui";
 import { ShiftSummaryModal, StockSheet, useShiftStockCount } from "@/components/ShiftStock";
 import { CloseShiftPanel } from "@/components/CloseShift";
+import { SaleNotice, type SaleResult } from "@/components/SaleNotice";
 import { BranchButtons, useMyBranches } from "@/components/BranchChoice";
 import { BranchChangeWaiting, WrongBranchButton } from "@/components/ShiftBranchChange";
 import { useAuthStore } from "@/lib/authStore";
@@ -117,6 +118,8 @@ export default function PosPage() {
   const [promotionIds, setPromotionIds] = useState<string[]>([]);
   const [manualPayments, setManualPayments] = useState<PaymentLine[] | null>(null); // null = one payMethod line that follows the net total; set = split between โอน and เงินสด
   const [message, setMessage] = useState<string | null>(null);
+  const [saleResult, setSaleResult] = useState<SaleResult | null>(null);
+  const closeSaleNotice = useCallback(() => setSaleResult(null), []);
   const [extrasOpen, setExtrasOpen] = useState(false);
   const cartRef = useRef<HTMLDivElement>(null);
 
@@ -188,7 +191,7 @@ export default function PosPage() {
 
   const createSaleMutation = useMutation({
     mutationFn: () =>
-      apiFetch("/sales", {
+      apiFetch<{ item: Sale }>("/sales", {
         method: "POST",
         body: {
           branchId,
@@ -204,8 +207,13 @@ export default function PosPage() {
           idempotencyKey: crypto.randomUUID(),
         },
       }),
-    onSuccess: () => {
-      setMessage("บันทึกการขายสำเร็จ");
+    onMutate: () => {
+      setMessage(null);
+      setSaleResult(null);
+    },
+    onSuccess: ({ item }) => {
+      const paidBy = [...new Set(payments.filter((p) => Number(p.amount) > 0).map((p) => PAY_METHOD_LABEL[p.method]))].join(" + ");
+      setSaleResult({ id: Date.now(), ok: true, total: item.netTotal, paidBy });
       setCart([]);
       setPayMethod("transfer");
       setCustomer(null);
@@ -218,14 +226,16 @@ export default function PosPage() {
       qc.invalidateQueries({ queryKey: ["pos-options"] });
       if (shift) qc.invalidateQueries({ queryKey: soldItemsKey(shift._id) });
     },
-    onError: (err) =>
-      setMessage(
-        err instanceof ApiClientError
-          ? err.message === "สต๊อกในระบบไม่พอ"
-            ? "สต๊อกในระบบไม่พอ — เลือกค่าสายตานั้นใหม่จากหน้าสินค้าแล้วกด “มีของจริง ขายได้”"
-            : err.message
-          : "เกิดข้อผิดพลาด",
-      ),
+    onError: (err) => {
+      const known = err instanceof ApiClientError;
+      const reason = !known
+        ? "เกิดข้อผิดพลาด"
+        : err.message === "สต๊อกในระบบไม่พอ"
+          ? "สต๊อกในระบบไม่พอ — เลือกค่าสายตานั้นใหม่จากหน้าสินค้าแล้วกด “มีของจริง ขายได้”"
+          : err.message;
+      setMessage(reason);
+      setSaleResult({ id: Date.now(), ok: false, reason, unsure: !known || err.status === 0 || err.status >= 500 });
+    },
   });
 
   /** Stock after sales and the cash count share one window; refetch so bills sold since the last look are included. */
@@ -394,6 +404,7 @@ export default function PosPage() {
           />
         </Modal>
       )}
+      {saleResult && <SaleNotice result={saleResult} onClose={closeSaleNotice} />}
       {soldItemsOpen && shift && <SoldItemsModal shiftId={shift._id} onClose={() => setSoldItemsOpen(false)} />}
       {summaryOpen && shift && <ShiftSummaryModal shiftId={shift._id} onClose={() => setSummaryOpen(false)} />}
       {editingPrice && (

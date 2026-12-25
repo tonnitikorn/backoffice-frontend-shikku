@@ -80,6 +80,15 @@ body::before {
       opacity: 0;
     }
   }
+  .sale-notice {
+    animation: sale-notice-in 0.18s ease-out;
+  }
+  @keyframes sale-notice-in {
+    from {
+      opacity: 0;
+      transform: scale(0.9);
+    }
+  }
   /* Saving: set aria-busy on the button and it shows a spinner before its label. */
   :is(.btn, .btn-primary, .btn-secondary, .btn-ghost, .btn-danger)[aria-busy="true"] {
     @apply cursor-progress opacity-80;
