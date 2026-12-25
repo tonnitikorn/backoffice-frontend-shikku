@@ -7,7 +7,8 @@ import { useAuthStore } from "@/lib/authStore";
 import { bahtToSatang, formatMoney } from "@/lib/format";
 import { ActiveBadge, ConfirmDialog, EmptyRow, Field, Modal, PageHeader, Tabs, TextField, errorMessage } from "@/components/ui";
 import type { Branch, Brand, Category, Product, ProductSku } from "@/lib/types";
-import { AddColorsModal, BulkProductModal, PowersInput } from "./bulk-product-form";
+import { AddColorsModal, BranchPicker, BulkProductModal, PowersInput, StockGrid, stockKey, stockToBody, type StockMap } from "./bulk-product-form";
+import { useEffectiveBranchId } from "@/lib/useEffectiveBranch";
 import { ImportProductsModal } from "./import-products";
 import { ProductImages } from "./product-images";
 
@@ -38,20 +39,18 @@ export default function ProductsPage() {
       <PageHeader
         title="สินค้า"
         description="สินค้า SKU แบรนด์ และหมวดหมู่"
-        actions={
-          isAdmin && (
-            <Tabs
-              value={tab}
-              onChange={setTab}
-              items={[
-                { key: "products", label: "สินค้า" },
-                { key: "brands", label: "แบรนด์" },
-                { key: "categories", label: "หมวดหมู่" },
-              ]}
-            />
-          )
-        }
       />
+      {isAdmin && (
+        <Tabs
+          value={tab}
+          onChange={setTab}
+          items={[
+            { key: "products", label: "สินค้า" },
+            { key: "brands", label: "แบรนด์" },
+            { key: "categories", label: "หมวดหมู่" },
+          ]}
+        />
+      )}
       {tab === "products" && <ProductsPanel />}
       {tab === "brands" && <BrandsPanel />}
       {tab === "categories" && <CategoriesPanel />}
@@ -229,7 +228,7 @@ function ProductDetail({ productId, onChanged, onDeleted }: { productId: string;
             <button className="btn-secondary btn-sm" onClick={() => setModal("edit")}>
               แก้ไข
             </button>
-            <button className="btn-secondary btn-sm" disabled={toggleMutation.isPending} onClick={() => toggleMutation.mutate(!item.active)}>
+            <button className="btn-secondary btn-sm" disabled={toggleMutation.isPending} aria-busy={toggleMutation.isPending} onClick={() => toggleMutation.mutate(!item.active)}>
               {item.active ? "ปิดใช้งาน" : "เปิดใช้งาน"}
             </button>
             <button className="btn-ghost btn-sm text-red-500 hover:bg-red-50" onClick={() => setModal("delete")}>
@@ -350,6 +349,9 @@ function ProductDetail({ productId, onChanged, onDeleted }: { productId: string;
       {modal === "edit" && (
         <ProductFormModal
           product={item}
+          variants={variants}
+          skus={allSkus}
+          stock={stock}
           onClose={() => setModal(null)}
           onSaved={() => {
             setModal(null);
@@ -444,7 +446,21 @@ function ProductDetail({ productId, onChanged, onDeleted }: { productId: string;
   );
 }
 
-function ProductFormModal({ product, onClose, onSaved }: { product: Product | null; onClose: () => void; onSaved: (id?: string) => void }) {
+function ProductFormModal({
+  product,
+  variants = [],
+  skus = [],
+  stock: stockLevels = [],
+  onClose,
+  onSaved,
+}: {
+  product: Product | null;
+  variants?: Variant[];
+  skus?: ProductSku[];
+  stock?: { skuId: string; branchId: string; qtyOnHand: number }[];
+  onClose: () => void;
+  onSaved: (id?: string) => void;
+}) {
   const brandsQuery = useQuery({ queryKey: ["brands"], queryFn: () => apiFetch<{ items: Brand[] }>("/brands") });
   const categoriesQuery = useQuery({ queryKey: ["categories"], queryFn: () => apiFetch<{ items: Category[] }>("/categories") });
 
@@ -468,12 +484,53 @@ function ProductFormModal({ product, onClose, onSaved }: { product: Product | nu
   });
   // On by default: editing the product price should re-price every SKU unless the user opts out.
   const [applyPricesToSkus, setApplyPricesToSkus] = useState(true);
+  // Edit mode: new powers are added to every color, like the add-product form.
+  // Targets = each color, plus "no color" when the product has no colors or has SKUs without one.
+  const [newPowers, setNewPowers] = useState<number[]>([]);
+  const effectiveBranchId = useEffectiveBranchId();
+  const [stockBranchId, setStockBranchId] = useState(effectiveBranchId ?? "");
+  // Only cells the user typed in; untouched cells show the branch's current count.
+  const [stockEdits, setStockEdits] = useState<StockMap>({});
+  const variantIdByName = (name: string | null) => (name === null ? undefined : variants.find((v) => (v.colorName ?? "").toLowerCase() === name.toLowerCase())?._id);
+  // Grid columns are the colors (or one "จำนวน" column when the product has none).
+  const gridColors = variants.map((v) => v.colorName ?? "");
+  const skuAt = (color: string | null, power: number) =>
+    skus.find((s) => (s.variantId || undefined) === (variants.length === 0 ? undefined : variantIdByName(color)) && s.power === power);
+  const currentQty = (skuId: string) => stockLevels.find((l) => l.skuId === skuId && l.branchId === stockBranchId)?.qtyOnHand ?? 0;
+  const gridPowers = Array.from(new Set([...skus.filter((s) => s.power != null).map((s) => s.power as number), ...newPowers])).sort((a, b) => b - a);
+  const baseStock: StockMap = {};
+  if (stockBranchId) {
+    for (const c of gridColors.length > 0 ? gridColors : [null])
+      for (const p of gridPowers) {
+        const sku = skuAt(c, p);
+        if (sku) baseStock[stockKey(0, c, p)] = String(currentQty(sku._id));
+      }
+  }
+  // Existing SKUs whose typed count differs from the system → stock adjustments.
+  const adjustments = Object.entries(stockEdits).flatMap(([key, v]) => {
+    const [, color, power] = key.split("|");
+    if (power === "" || v === "") return [];
+    const sku = skuAt(color || null, Number(power));
+    if (!sku || Number(v) === currentQty(sku._id)) return [];
+    return [{ skuId: sku._id, newQty: Number(v) }];
+  });
+  // New powers → opening stock sent with the SKU creation.
+  const stockEntries = stockToBody(stockEdits, new Map([[0, 0]])).filter((e) => e.power !== null && newPowers.includes(e.power) && !skuAt(e.color, e.power));
+  const stockTotal = stockEntries.reduce((sum, e) => sum + e.qty, 0);
+  const needsBranch = (stockTotal > 0 || adjustments.length > 0) && !stockBranchId;
+  const targets: (string | undefined)[] = [...variants.map((v) => v._id), ...(variants.length === 0 || skus.some((s) => !s.variantId) ? [undefined] : [])];
+  const powersOf = (variantId: string | undefined) => new Set(skus.filter((s) => (s.variantId || undefined) === variantId && s.power != null).map((s) => s.power as number));
+  // A power counts as existing only when every color has it; partial ones stay pickable to fill the gaps.
+  const existingPowers = (() => {
+    const sets = targets.map(powersOf);
+    return sets.length === 0 ? [] : [...sets[0]].filter((p) => sets.every((set) => set.has(p)));
+  })();
   const [error, setError] = useState<string | null>(null);
   const set = (key: keyof typeof form) => (v: string) => setForm((f) => ({ ...f, [key]: v }));
   const optNum = (v: string) => (v.trim() === "" ? undefined : Number(v));
 
   const mutation = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const body: Record<string, unknown> = {
         name: form.name,
         shortCode: form.shortCode,
@@ -492,9 +549,19 @@ function ProductFormModal({ product, onClose, onSaved }: { product: Product | nu
         description: form.description || undefined,
       };
       if (form.cost !== "") body.defaultCost = bahtToSatang(Number(form.cost) || 0);
-      return product
-        ? apiFetch<{ item: Product }>(`/products/${product._id}`, { method: "PATCH", body })
-        : apiFetch<{ item: Product }>("/products", { method: "POST", body });
+      if (!product) return apiFetch<{ item: Product }>("/products", { method: "POST", body });
+      // Save prices first so the new SKUs pick up the prices typed above.
+      const saved = await apiFetch<{ item: Product }>(`/products/${product._id}`, { method: "PATCH", body });
+      if (form.type === "contact_lens" && newPowers.length > 0) {
+        await apiFetch(`/products/${product._id}/powers`, {
+          method: "POST",
+          body: { powers: newPowers, branchId: stockTotal > 0 ? stockBranchId : undefined, stock: stockEntries },
+        });
+      }
+      for (const a of adjustments) {
+        await apiFetch("/stock/adjust", { method: "POST", body: { branchId: stockBranchId, ...a, reason: "แก้จำนวนจากหน้าแก้ไขสินค้า" } });
+      }
+      return saved;
     },
     onSuccess: (data) => onSaved(data.item?._id),
     onError: (err) => setError(errorMessage(err)),
@@ -510,7 +577,7 @@ function ProductFormModal({ product, onClose, onSaved }: { product: Product | nu
           <button className="btn-secondary" onClick={onClose}>
             ยกเลิก
           </button>
-          <button className="btn-primary" disabled={!form.name || !form.shortCode || mutation.isPending} onClick={() => mutation.mutate()}>
+          <button className="btn-primary" disabled={!form.name || !form.shortCode || needsBranch || mutation.isPending} aria-busy={mutation.isPending} onClick={() => mutation.mutate()}>
             บันทึก
           </button>
         </>
@@ -580,6 +647,47 @@ function ProductFormModal({ product, onClose, onSaved }: { product: Product | nu
           <textarea className="input min-h-20" value={form.description} onChange={(e) => set("description")(e.target.value)} />
         </Field>
       </div>
+      {product && form.type === "contact_lens" && (
+        <Field label="เพิ่มค่าสายตา" className="mt-4">
+          <p className="mb-2 text-xs text-zinc-400">
+            กดเลือกค่าที่จะเพิ่ม · สร้าง SKU ให้{variants.length > 0 ? `ทุกสี (${variants.length} สี)` : "สินค้านี้"} ตอนกดบันทึก · กรอกจำนวนในตารางด้านล่าง
+          </p>
+          <PowersInput value={newPowers} onChange={setNewPowers} existing={existingPowers} />
+        </Field>
+      )}
+      {product && form.type === "contact_lens" && gridPowers.length > 0 && (
+        <Field label="จำนวนสต๊อก" className="mt-4">
+          <div className="mb-3 flex flex-wrap items-center gap-3">
+            <span className="text-xs text-zinc-500">สาขา</span>
+            <BranchPicker
+              value={stockBranchId}
+              onChange={(v) => {
+                setStockBranchId(v);
+                setStockEdits({});
+              }}
+            />
+            {!stockBranchId && <span className="text-xs text-zinc-400">เลือกสาขาเพื่อดูและแก้จำนวน</span>}
+            {(adjustments.length > 0 || stockTotal > 0) && (
+              <span className="text-xs text-primary-700">
+                {adjustments.length > 0 && `ปรับ ${adjustments.length} รายการ`}
+                {adjustments.length > 0 && stockTotal > 0 && " · "}
+                {stockTotal > 0 && `ค่าใหม่ ${stockTotal} ชิ้น`}
+              </span>
+            )}
+          </div>
+          {stockBranchId && (
+            <StockGrid
+              model={0}
+              colors={gridColors}
+              powers={gridPowers}
+              value={{ ...baseStock, ...stockEdits }}
+              onChange={(next) => setStockEdits(Object.fromEntries(Object.entries(next).filter(([k, v]) => v !== baseStock[k])))}
+              available={(color, power) => power !== null && (!!skuAt(color, power) || newPowers.includes(power))}
+            />
+          )}
+          <p className="mt-2 text-xs text-zinc-400">แก้ตัวเลขให้ตรงของจริง ระบบจะบันทึกเป็นการปรับสต๊อก (มีประวัติ)</p>
+        </Field>
+      )}
       {product && (
         <div className="mt-4 rounded-lg bg-zinc-50 p-3">
           <label className="flex items-start gap-2 text-sm text-zinc-700">
@@ -659,7 +767,7 @@ function SkuFormModal({
           <button className="btn-secondary" onClick={onClose}>
             ยกเลิก
           </button>
-          <button className="btn-primary" disabled={(!sku && !form.skuCode) || mutation.isPending} onClick={() => mutation.mutate()}>
+          <button className="btn-primary" disabled={(!sku && !form.skuCode) || mutation.isPending} aria-busy={mutation.isPending} onClick={() => mutation.mutate()}>
             บันทึก
           </button>
         </>
@@ -750,10 +858,10 @@ function GenerateSkuModal({
           <button className="btn-secondary" onClick={onClose}>
             ยกเลิก
           </button>
-          <button className="btn-secondary" disabled={powers.length === 0 || previewMutation.isPending} onClick={() => previewMutation.mutate()}>
+          <button className="btn-secondary" disabled={powers.length === 0 || previewMutation.isPending} aria-busy={previewMutation.isPending} onClick={() => previewMutation.mutate()}>
             Preview
           </button>
-          <button className="btn-primary" disabled={!preview || preview.exceedsCap || generateMutation.isPending} onClick={() => generateMutation.mutate()}>
+          <button className="btn-primary" disabled={!preview || preview.exceedsCap || generateMutation.isPending} aria-busy={generateMutation.isPending} onClick={() => generateMutation.mutate()}>
             สร้าง SKU
           </button>
         </>
@@ -945,7 +1053,7 @@ function BrandFormModal({ brand, onClose, onSaved }: { brand: Brand | null; onCl
           <button className="btn-secondary" onClick={onClose}>
             ยกเลิก
           </button>
-          <button className="btn-primary" disabled={!name || mutation.isPending} onClick={() => mutation.mutate()}>
+          <button className="btn-primary" disabled={!name || mutation.isPending} aria-busy={mutation.isPending} onClick={() => mutation.mutate()}>
             บันทึก
           </button>
         </>
@@ -979,7 +1087,7 @@ function CategoryFormModal({ category, onClose, onSaved }: { category: Category 
           <button className="btn-secondary" onClick={onClose}>
             ยกเลิก
           </button>
-          <button className="btn-primary" disabled={!name || mutation.isPending} onClick={() => mutation.mutate()}>
+          <button className="btn-primary" disabled={!name || mutation.isPending} aria-busy={mutation.isPending} onClick={() => mutation.mutate()}>
             บันทึก
           </button>
         </>

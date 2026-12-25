@@ -1,4 +1,10 @@
-export type Role = 'admin' | 'branch_manager' | 'staff';
+export type Role = 'admin' | 'branch_manager' | 'staff' | 'accountant';
+
+/** Where a role lands after login: the accounting team never sees the POS/back-office shell, shop staff go straight to the POS. */
+export function homePathFor(role: Role | undefined): string {
+  if (role === 'accountant') return '/accounting';
+  return role === 'staff' ? '/pos' : '/dashboard';
+}
 
 export interface AuthUser {
   id: string;
@@ -137,6 +143,7 @@ export interface Order {
   discountTotal: number;
   netTotal: number;
   orderStatus: string;
+  replacesOrderId?: string; // set when this order replaced one that was edited
   paymentStatus: string;
   shippingMethod?: string;
   shippingAddress?: string;

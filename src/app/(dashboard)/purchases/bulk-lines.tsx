@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/apiClient";
+import { errorMessage } from "@/components/ui";
 import { StockGrid, formatPower, stockKey, type StockMap } from "../products/bulk-product-form";
 import type { Product, ProductSku, ProductVariant } from "@/lib/types";
 
@@ -40,15 +41,19 @@ export function BulkLinePicker({ onAdd, showCost = true }: { onAdd: (lines: Pick
   const [qty, setQty] = useState<StockMap>({});
   const [costs, setCosts] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [pickError, setPickError] = useState<string | null>(null);
 
   const searchQuery = useQuery({
     queryKey: ["product-search-purchase", search],
     queryFn: () => apiFetch<{ items: Product[] }>("/products", { query: { q: search, active: "true" } }),
-    enabled: search.trim().length > 0,
+    enabled: open, // an empty search lists every active model
   });
 
   const pick = async (p: Product) => {
     setSearch("");
+    setOpen(false);
+    setPickError(null);
     if (models.some((m) => m.item._id === p._id)) return setActiveId(p._id);
     setLoading(true);
     try {
@@ -56,6 +61,8 @@ export function BulkLinePicker({ onAdd, showCost = true }: { onAdd: (lines: Pick
       detail.skus = detail.skus.filter((s) => s.active);
       setModels((prev) => [...prev, detail]);
       setActiveId(p._id);
+    } catch (err) {
+      setPickError(errorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -126,12 +133,26 @@ export function BulkLinePicker({ onAdd, showCost = true }: { onAdd: (lines: Pick
   return (
     <div className="rounded-lg border border-zinc-100 p-3">
       <div className="relative">
-        <input className="input" placeholder="ค้นหารุ่นสินค้า เช่น Mini Olivia — เลือกได้หลายรุ่น" value={search} onChange={(e) => setSearch(e.target.value)} />
-        {search && searchQuery.data && (
-          <div className="absolute z-20 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-zinc-200 bg-white shadow-lg">
-            {searchQuery.data.items.length === 0 && <p className="p-3 text-sm text-zinc-400">ไม่พบสินค้า</p>}
-            {searchQuery.data.items.map((p) => (
-              <button key={p._id} className="flex w-full justify-between px-3 py-2 text-left text-sm hover:bg-zinc-50" onClick={() => pick(p)}>
+        <input
+          className="input"
+          placeholder="คลิกเพื่อเลือกรุ่น หรือพิมพ์ค้นหา เช่น Mini Olivia — เลือกได้หลายรุ่น"
+          value={search}
+          onFocus={() => setOpen(true)}
+          onClick={() => setOpen(true)}
+          onBlur={() => setOpen(false)}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setOpen(true);
+          }}
+        />
+        {open && (
+          // Keep focus in the input while clicking a model, so the list doesn't close before the click lands.
+          <div className="absolute z-20 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-zinc-200 bg-white shadow-lg" onMouseDown={(e) => e.preventDefault()}>
+            {searchQuery.isFetching && !searchQuery.data && <p className="p-3 text-sm text-zinc-400">กำลังโหลด...</p>}
+            {searchQuery.isError && <p className="error-text p-3">{errorMessage(searchQuery.error)}</p>}
+            {searchQuery.data?.items.length === 0 && <p className="p-3 text-sm text-zinc-400">ไม่พบสินค้า</p>}
+            {searchQuery.data?.items.map((p) => (
+              <button type="button" key={p._id} className="flex w-full justify-between px-3 py-2 text-left text-sm hover:bg-zinc-50" onClick={() => pick(p)}>
                 <span>{p.name}</span>
                 <span className="font-mono text-xs text-zinc-400">{p.shortCode}</span>
               </button>
@@ -140,6 +161,7 @@ export function BulkLinePicker({ onAdd, showCost = true }: { onAdd: (lines: Pick
         )}
       </div>
 
+      {pickError && <p className="error-text mt-3">{pickError}</p>}
       {loading && <p className="mt-3 text-xs text-zinc-400">กำลังโหลด...</p>}
       {models.length === 0 && !loading && <p className="mt-3 text-sm text-zinc-400">เลือกรุ่นแล้วใส่จำนวนแยกตามสี × ค่าสายตา</p>}
 
@@ -195,7 +217,7 @@ export function BulkLinePicker({ onAdd, showCost = true }: { onAdd: (lines: Pick
       {models.length > 0 && (
         <div className="mt-3 flex items-center justify-end gap-3">
           <span className="text-xs text-zinc-500">
-            {picked.length} SKU · {pickedQty} ชิ้น
+            {picked.length} รายการ · {pickedQty} ชิ้น
           </span>
           <button
             type="button"

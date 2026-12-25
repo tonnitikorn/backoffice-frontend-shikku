@@ -26,7 +26,7 @@ interface LedgerRow {
   balanceAfter: number;
   reason?: string;
   createdAt: string;
-  skuId: ProductSku | null;
+  skuId: InventoryRow["skuId"];
   performedBy: { name: string } | null;
 }
 
@@ -43,6 +43,9 @@ const TXN_LABEL: Record<string, string> = {
   transfer_in: "โอนเข้า",
   reversal: "กลับรายการ",
 };
+
+/** The ledger endpoint returns at most this many movements. */
+const LEDGER_LIMIT = 500;
 
 type TabKey = "current" | "ledger" | "alerts";
 type StockFilter = "all" | "out" | "low";
@@ -80,7 +83,7 @@ export default function StockPage() {
   const alertsQuery = useQuery({
     queryKey: ["low-stock", branchId],
     queryFn: () =>
-      apiFetch<{ items: { branchId: string; sku: ProductSku; qtyOnHand: number; threshold: number }[] }>("/products/low-stock", {
+      apiFetch<{ items: { branchId: string; sku: InventorySku; qtyOnHand: number; threshold: number }[] }>("/products/low-stock", {
         query: { branchId },
       }),
     enabled: Boolean(branchId) && tab === "alerts",
@@ -92,6 +95,11 @@ export default function StockPage() {
   const items = currentQuery.data?.items ?? [];
   const outTotal = items.filter((r) => r.skuId && r.qtyOnHand <= 0).length;
   const groups = groupByModel(items.filter((r) => matchesFilter(r, stockFilter)), term);
+  const ledgerModels = collectModels(ledgerQuery.data?.items ?? [], (r) => r.skuId); // newest movement first, as the API sorts
+  const alertModels = collectModels(alertsQuery.data?.items ?? [], (r) => r.sku).sort((a, b) => a.productName.localeCompare(b.productName, "th"));
+  const modelTotals = new Map<string, number>();
+  for (const r of items) if (r.skuId) modelTotals.set(productIdOf(r.skuId), (modelTotals.get(productIdOf(r.skuId)) ?? 0) + r.qtyOnHand);
+  const toggleModel = (key: string) => setExpanded((e) => ({ ...e, [key]: !e[key] }));
   const allOpen = groups.length > 0 && groups.every((g) => expanded[g.productId]);
 
   return (
@@ -100,23 +108,21 @@ export default function StockPage() {
         title="สต๊อก"
         description="ยอดคงเหลือ ประวัติเคลื่อนไหว และสินค้าใกล้หมด"
         actions={
-          <div className="flex flex-wrap items-center gap-3">
-            {canAdjust && (
-              <button className="btn-primary" onClick={() => setAdding(true)}>
-                + เติมสต๊อก
-              </button>
-            )}
-            <Tabs
-              value={tab}
-              onChange={setTab}
-              items={[
-                { key: "current", label: "คงเหลือ" },
-                { key: "ledger", label: "ประวัติเคลื่อนไหว" },
-                { key: "alerts", label: "สต๊อกต่ำ" },
-              ]}
-            />
-          </div>
+          canAdjust && (
+          <button className="btn-primary" onClick={() => setAdding(true)}>
+            + เติมสต๊อก
+          </button>
+          )
         }
+      />
+      <Tabs
+        value={tab}
+        onChange={setTab}
+        items={[
+          { key: "current", label: "คงเหลือ" },
+          { key: "ledger", label: "ประวัติเคลื่อนไหว" },
+          { key: "alerts", label: "สต๊อกต่ำ" },
+        ]}
       />
 
       {tab === "current" && (
@@ -127,7 +133,7 @@ export default function StockPage() {
               type="search"
               enterKeyHint="search"
               autoComplete="off"
-              placeholder="ค้นหาชื่อรุ่น / SKU"
+              placeholder="ค้นหาชื่อรุ่น"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -157,7 +163,7 @@ export default function StockPage() {
             </p>
           )}
 
-          <div className="flex flex-col gap-2">
+          <div className={groups.length > 0 ? "card divide-y divide-zinc-100 overflow-hidden" : ""}>
             {currentQuery.isLoading && <p className="py-10 text-center text-sm text-zinc-400">กำลังโหลด...</p>}
             {currentQuery.data && groups.length === 0 && (
               <p className="card py-10 text-center text-sm text-zinc-400">{stockFilter === "all" ? "ไม่มีสต๊อกในสาขานี้" : "ไม่มีรายการที่ตรงเงื่อนไข"}</p>
@@ -169,8 +175,8 @@ export default function StockPage() {
               const reserved = g.rows.reduce((sum, r) => sum + (r.onlineReservedQty || 0), 0);
               const outCount = g.rows.filter((r) => r.qtyOnHand <= 0).length;
               return (
-                <div key={g.productId} className="card overflow-hidden">
-                  <button type="button" className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left hover:bg-zinc-50" onClick={toggle} aria-expanded={open}>
+                <div key={g.productId}>
+                  <button type="button" className="flex min-h-14 w-full items-center gap-3 px-4 py-2 text-left hover:bg-primary-50" onClick={toggle} aria-expanded={open}>
                     <span className={`text-zinc-400 transition-transform ${open ? "rotate-90" : ""}`}>▸</span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[15px] font-medium text-zinc-900">{g.productName}</span>
@@ -211,89 +217,99 @@ export default function StockPage() {
       )}
 
       {tab === "ledger" && (
-        <div className="flex flex-col gap-2 sm:hidden">
-          {ledgerQuery.data?.items.length === 0 && <p className="card py-10 text-center text-sm text-zinc-400">ยังไม่มีข้อมูล</p>}
-          {ledgerQuery.data?.items.map((row) => (
-            <div key={row._id} className="card flex items-start gap-3 px-4 py-3">
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="badge-muted">{TXN_LABEL[row.type] ?? row.type}</span>
-                  <span className="truncate text-sm text-zinc-800">{row.skuId ? lineLabel(productName(row.skuId), undefined, row.skuId.power) || row.skuId.skuCode : "-"}</span>
-                </div>
-                <p className="mt-1 text-xs text-zinc-400">
-                  {formatDateTime(row.createdAt)} · {row.performedBy?.name ?? "-"}
-                </p>
-                {row.reason && <p className="mt-0.5 text-xs text-zinc-500">{row.reason}</p>}
-              </div>
-              <div className="text-right">
-                <p className={`text-lg font-semibold tabular-nums ${row.qtyChange > 0 ? "text-primary-700" : "text-red-500"}`}>
-                  {row.qtyChange > 0 ? `+${row.qtyChange}` : row.qtyChange}
-                </p>
-                <p className="text-[11px] text-zinc-400">เหลือ {row.balanceAfter}</p>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {tab === "ledger" && (
-        <div className="table-wrap hidden sm:block">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>วันที่</th>
-                <th>SKU</th>
-                <th>ประเภท</th>
-                <th className="text-right">จำนวน</th>
-                <th className="text-right">คงเหลือหลังรายการ</th>
-                <th>เหตุผล</th>
-                <th>ผู้ทำรายการ</th>
-              </tr>
-            </thead>
-            <tbody>
-              {ledgerQuery.data?.items.length === 0 && <EmptyRow colSpan={7} />}
-              {ledgerQuery.data?.items.map((row) => (
-                <tr key={row._id}>
-                  <td className="whitespace-nowrap text-xs">{formatDateTime(row.createdAt)}</td>
-                  <td className="font-mono text-xs">{row.skuId?.skuCode ?? "-"}</td>
-                  <td>
-                    <span className="badge-muted">{TXN_LABEL[row.type] ?? row.type}</span>
-                  </td>
-                  <td className={`text-right tabular-nums ${row.qtyChange > 0 ? "text-primary-700" : "text-red-500"}`}>
-                    {row.qtyChange > 0 ? `+${row.qtyChange}` : row.qtyChange}
-                  </td>
-                  <td className="text-right tabular-nums">{row.balanceAfter}</td>
-                  <td className="max-w-48 truncate text-xs text-zinc-500">{row.reason || "-"}</td>
-                  <td className="text-xs">{row.performedBy?.name ?? "-"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <>
+          {(ledgerQuery.data?.items.length ?? 0) >= LEDGER_LIMIT && <p className="text-sm text-zinc-400">สรุปจาก {LEDGER_LIMIT} รายการเคลื่อนไหวล่าสุด</p>}
+          <ModelList query={ledgerQuery} empty="ยังไม่มีข้อมูล" count={ledgerModels.length}>
+            {ledgerModels.map((g) => {
+              const inQty = g.rows.reduce((sum, r) => sum + Math.max(r.qtyChange, 0), 0);
+              const outQty = g.rows.reduce((sum, r) => sum + Math.min(r.qtyChange, 0), 0);
+              return (
+                <ModelRow
+                  key={g.productId}
+                  name={g.productName}
+                  open={Boolean(expanded[`ledger:${g.productId}`])}
+                  onToggle={() => toggleModel(`ledger:${g.productId}`)}
+                  info={
+                    <span>
+                      ล่าสุด {formatDateTime(g.rows[0].createdAt)} · {g.rows.length} รายการ
+                    </span>
+                  }
+                  value={
+                    <span className="flex gap-3 text-lg font-semibold tabular-nums">
+                      {inQty > 0 && <span className="text-primary-700">+{inQty}</span>}
+                      {outQty < 0 && <span className="text-red-500">{outQty}</span>}
+                    </span>
+                  }
+                >
+                  <div className="divide-y divide-zinc-100">
+                    {g.rows.map((row) => (
+                      <div key={row._id} className="flex items-start gap-3 py-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="badge-muted">{TXN_LABEL[row.type] ?? row.type}</span>
+                            <span className="text-sm text-zinc-800">{skuDetail(row.skuId)}</span>
+                          </div>
+                          <p className="mt-1 text-xs text-zinc-400">
+                            {formatDateTime(row.createdAt)} · {row.performedBy?.name ?? "-"}
+                            {row.reason && <span className="text-zinc-500"> · {row.reason}</span>}
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <p className={`font-semibold tabular-nums ${row.qtyChange > 0 ? "text-primary-700" : "text-red-500"}`}>
+                            {row.qtyChange > 0 ? `+${row.qtyChange}` : row.qtyChange}
+                          </p>
+                          <p className="text-[11px] text-zinc-400">เหลือ {row.balanceAfter}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </ModelRow>
+              );
+            })}
+          </ModelList>
+        </>
       )}
 
       {tab === "alerts" && (
-        <div className="table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>SKU</th>
-                <th className="text-right">คงเหลือ</th>
-                <th className="text-right">จุดสั่งซื้อขั้นต่ำ</th>
-              </tr>
-            </thead>
-            <tbody>
-              {alertsQuery.data?.items.length === 0 && <EmptyRow colSpan={3} text="ไม่มีสินค้าที่ต่ำกว่าจุดสั่งซื้อ" />}
-              {alertsQuery.data?.items.map((row) => (
-                <tr key={row.sku._id}>
-                  <td className="font-mono text-xs">{row.sku.skuCode}</td>
-                  <td className="text-right font-medium tabular-nums text-red-500">{row.qtyOnHand}</td>
-                  <td className="text-right tabular-nums">{row.threshold}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ModelList query={alertsQuery} empty="ไม่มีสินค้าที่ต่ำกว่าจุดสั่งซื้อ" count={alertModels.length}>
+          {alertModels.map((g) => {
+            const outCount = g.rows.filter((r) => r.qtyOnHand <= 0).length;
+            const lowCount = g.rows.length - outCount;
+            return (
+              <ModelRow
+                key={g.productId}
+                name={g.productName}
+                open={Boolean(expanded[`alerts:${g.productId}`])}
+                onToggle={() => toggleModel(`alerts:${g.productId}`)}
+                info={
+                  <>
+                    {outCount > 0 && <span className="badge-danger">หมด {outCount} รายการ</span>}
+                    {lowCount > 0 && <span className="badge-muted">ใกล้หมด {lowCount} รายการ</span>}
+                  </>
+                }
+                value={
+                  currentQuery.data && (
+                    <>
+                      <span className="block text-xl font-semibold tabular-nums text-zinc-900">{modelTotals.get(g.productId) ?? 0}</span>
+                      <span className="text-[11px] text-zinc-400">เหลือทั้งรุ่น</span>
+                    </>
+                  )
+                }
+              >
+                <div className="divide-y divide-zinc-100">
+                  {g.rows.map((row) => (
+                    <div key={row.sku._id} className="flex items-center justify-between gap-3 py-2 text-sm">
+                      <span className="text-zinc-800">{skuDetail(row.sku)}</span>
+                      <span className="text-xs text-zinc-400">
+                        เหลือ <span className="text-sm font-semibold tabular-nums text-red-500">{row.qtyOnHand}</span> · ขั้นต่ำ {row.threshold}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </ModelRow>
+            );
+          })}
+        </ModelList>
       )}
 
       {adding && (
@@ -326,6 +342,62 @@ export default function StockPage() {
   );
 }
 
+/** One entry per model, keeping the order the rows came in. */
+function collectModels<T>(rows: T[], skuOf: (row: T) => InventorySku | null) {
+  const map = new Map<string, { productId: string; productName: string; rows: T[] }>();
+  for (const row of rows) {
+    const sku = skuOf(row);
+    const productId = (sku && productIdOf(sku)) || "-";
+    const g = map.get(productId);
+    if (g) g.rows.push(row);
+    else map.set(productId, { productId, productName: (sku && productName(sku)) || "สินค้าที่ถูกลบแล้ว", rows: [row] });
+  }
+  return [...map.values()];
+}
+
+/** Color · power within a model. */
+function skuDetail(sku: InventorySku | null): string {
+  return (sku && lineLabel("", colorOf(sku), sku.power)) || "-";
+}
+
+function ModelList({ query, empty, count, children }: { query: { isLoading: boolean; error: unknown }; empty: string; count: number; children: React.ReactNode }) {
+  if (query.isLoading) return <p className="py-10 text-center text-sm text-zinc-400">กำลังโหลด...</p>;
+  if (query.error) return <p className="error-text">{errorMessage(query.error)}</p>;
+  if (count === 0) return <p className="card py-10 text-center text-sm text-zinc-400">{empty}</p>;
+  return <div className="card divide-y divide-zinc-100 overflow-hidden">{children}</div>;
+}
+
+/** A model as one line; tap to see its colors and powers. */
+function ModelRow({
+  name,
+  info,
+  value,
+  open,
+  onToggle,
+  children,
+}: {
+  name: string;
+  info: React.ReactNode;
+  value: React.ReactNode;
+  open: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <div>
+      <button type="button" className="flex min-h-14 w-full items-center gap-3 px-4 py-2 text-left hover:bg-primary-50" onClick={onToggle} aria-expanded={open}>
+        <span className={`text-zinc-400 transition-transform ${open ? "rotate-90" : ""}`}>▸</span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[15px] font-medium text-zinc-900">{name}</span>
+          <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-zinc-500">{info}</span>
+        </span>
+        <span className="text-right">{value}</span>
+      </button>
+      {open && <div className="border-t border-zinc-100 bg-zinc-50/60 px-4 py-1">{children}</div>}
+    </div>
+  );
+}
+
 function byColor(rows: InventoryRow[]): [string, InventoryRow[]][] {
   const map = new Map<string, InventoryRow[]>();
   for (const r of rows) {
@@ -335,11 +407,11 @@ function byColor(rows: InventoryRow[]): [string, InventoryRow[]][] {
   return [...map];
 }
 
-/** One SKU as a tap target: power (or color / code) on top, on-hand qty as a colored badge. */
+/** One SKU as a tap target: power (or color / name) on top, on-hand qty as a colored badge. */
 function StockTile({ row, onClick }: { row: InventoryRow; onClick?: () => void }) {
   const sku = row.skuId!;
   const qty = row.qtyOnHand;
-  const title = sku.power === undefined || sku.power === null ? colorOf(sku) || sku.skuCode : sku.power === 0 ? "0.00" : sku.power > 0 ? `+${sku.power.toFixed(2)}` : sku.power.toFixed(2);
+  const title = sku.power === undefined || sku.power === null ? colorOf(sku) || productName(sku) || "-" : sku.power === 0 ? "0.00" : sku.power > 0 ? `+${sku.power.toFixed(2)}` : sku.power.toFixed(2);
   const badge = qty <= 0 ? "bg-red-50 text-red-600" : qty <= 2 ? "bg-amber-100 text-amber-700" : "bg-emerald-50 text-emerald-700";
   const body = (
     <>
@@ -355,6 +427,11 @@ function StockTile({ row, onClick }: { row: InventoryRow; onClick?: () => void }
       {body}
     </button>
   );
+}
+
+/** How a SKU is shown to staff: "Mini Olivia · Brown · -1.25", never the SKU code. */
+function skuName(sku: InventorySku | null): string {
+  return (sku && lineLabel(productName(sku), colorOf(sku), sku.power)) || "-";
 }
 
 function productName(sku: Pick<ProductSku, "productId">): string {
@@ -381,7 +458,7 @@ function groupByModel(items: InventoryRow[], term: string) {
     if (!nameHit && !skuHit) continue;
     const pid = productIdOf(r.skuId);
     let g = map.get(pid);
-    if (!g) map.set(pid, (g = { productId: pid, productName: name || r.skuId.skuCode, rows: [], total: 0, matchedBySku: false }));
+    if (!g) map.set(pid, (g = { productId: pid, productName: name || "-", rows: [], total: 0, matchedBySku: false }));
     g.rows.push(r);
     g.total += r.qtyOnHand;
     if (skuHit && !nameHit) g.matchedBySku = true;
@@ -432,7 +509,7 @@ function AdjustStockModal({
 
   return (
     <Modal
-      title={`ปรับสต๊อก · ${sku.skuCode}`}
+      title={`ปรับสต๊อก · ${skuName(sku as InventorySku)}`}
       onClose={onClose}
       size="md"
       footer={
@@ -440,14 +517,14 @@ function AdjustStockModal({
           <button className="btn-secondary" onClick={onClose}>
             ยกเลิก
           </button>
-          <button className="btn-primary" disabled={!reason || !qtyValid || mutation.isPending} onClick={() => mutation.mutate()}>
+          <button className="btn-primary" disabled={!reason || !qtyValid || mutation.isPending} aria-busy={mutation.isPending} onClick={() => mutation.mutate()}>
             บันทึก
           </button>
         </>
       }
     >
       <p className="mb-4 text-sm text-zinc-500">
-        {lineLabel(productName(sku), colorOf(sku as InventorySku), sku.power) || sku.skuCode} · คงเหลือปัจจุบัน <span className="text-base font-semibold text-zinc-900">{currentQty}</span>
+        คงเหลือปัจจุบัน <span className="text-base font-semibold text-zinc-900">{currentQty}</span>
       </p>
       <div className="flex flex-col gap-4">
         <Field label="ประเภทรายการ">
@@ -543,7 +620,7 @@ function AddStockModal({ branchId, onClose, onDone }: { branchId: string; onClos
 
   const searchQuery = useQuery({
     queryKey: ["sku-search-stock", branchId, search],
-    queryFn: () => apiFetch<{ items: ProductSku[] }>("/products/skus/search", { query: { branchId, q: search } }),
+    queryFn: () => apiFetch<{ items: (ProductSku & { colorName?: string })[] }>("/products/skus/search", { query: { branchId, q: search } }),
     enabled: search.length > 0,
   });
   const currentQuery = useQuery({
@@ -626,7 +703,7 @@ function AddStockModal({ branchId, onClose, onDone }: { branchId: string; onClos
           <button className="btn-secondary" onClick={onClose}>
             ยกเลิก
           </button>
-          <button className="btn-primary" disabled={!allValid || !reason.trim() || mutation.isPending} onClick={() => mutation.mutate()}>
+          <button className="btn-primary" disabled={!allValid || !reason.trim() || mutation.isPending} aria-busy={mutation.isPending} onClick={() => mutation.mutate()}>
             {mutation.isPending ? "กำลังบันทึก..." : `เติม ${total} ชิ้น`}
           </button>
         </>
@@ -639,7 +716,7 @@ function AddStockModal({ branchId, onClose, onDone }: { branchId: string; onClos
               เพิ่มหลายรายการ (รุ่น × สี × ค่าสายตา)
             </button>
             <button type="button" className={`tab ${mode === "sku" ? "tab-active" : ""}`} onClick={() => setMode("sku")}>
-              ค้นหาทีละ SKU / Barcode
+              ค้นหาทีละรายการ / Barcode
             </button>
             <button type="button" className={`tab ${mode === "photo" ? "tab-active" : ""}`} onClick={() => setMode("photo")}>
               แนบรูปให้ระบบอ่าน
@@ -651,7 +728,7 @@ function AddStockModal({ branchId, onClose, onDone }: { branchId: string; onClos
             <BulkLinePicker showCost={false} onAdd={add} />
           ) : (
             <div className="relative">
-              <input className="input" placeholder="ค้นหาสินค้า / SKU / Barcode" value={search} onChange={(e) => setSearch(e.target.value)} />
+              <input className="input" placeholder="ค้นหาชื่อสินค้า / Barcode" value={search} onChange={(e) => setSearch(e.target.value)} />
               {search && searchQuery.data && (
                 <div className="absolute z-20 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-zinc-200 bg-white shadow-lg">
                   {searchQuery.data.items.length === 0 && <p className="p-3 text-sm text-zinc-400">ไม่พบสินค้า</p>}
@@ -664,10 +741,10 @@ function AddStockModal({ branchId, onClose, onDone }: { branchId: string; onClos
                           {
                             skuId: sku._id,
                             skuCode: sku.skuCode,
-                            label: lineLabel(productName(sku), undefined, sku.power),
+                            label: lineLabel(productName(sku), sku.colorName, sku.power),
                             productId: productIdOf(sku),
                             productName: productName(sku),
-                            detail: lineLabel("", undefined, sku.power),
+                            detail: lineLabel("", sku.colorName, sku.power),
                             qty: 1,
                           },
                         ]);
@@ -676,9 +753,8 @@ function AddStockModal({ branchId, onClose, onDone }: { branchId: string; onClos
                       }}
                     >
                       <span>
-                        <span className="text-zinc-800">{productName(sku) || sku.skuCode}</span>
-                        {sku.power !== undefined && sku.power !== null && <span className="ml-2 text-xs text-zinc-500">{lineLabel("", undefined, sku.power)}</span>}
-                        <span className="ml-2 font-mono text-[10px] text-zinc-300">{sku.skuCode}</span>
+                        <span className="text-zinc-800">{productName(sku) || "-"}</span>
+                        <span className="ml-2 text-xs text-zinc-500">{lineLabel("", sku.colorName, sku.power)}</span>
                       </span>
                       <span className="text-xs text-zinc-400">คงเหลือ {sku.qtyOnHand ?? 0}</span>
                     </button>
@@ -701,7 +777,7 @@ function AddStockModal({ branchId, onClose, onDone }: { branchId: string; onClos
               </tr>
             </thead>
             <tbody>
-              {groups.length === 0 && <EmptyRow colSpan={5} text="ยังไม่มีรายการ — เลือกรุ่นแล้วใส่จำนวน หรือค้นหา SKU" />}
+              {groups.length === 0 && <EmptyRow colSpan={5} text="ยังไม่มีรายการ — เลือกรุ่นแล้วใส่จำนวน หรือค้นหาสินค้า" />}
               {groups.map((g) => {
                 const open = Boolean(expanded[g.productId]);
                 const cur = onHandByProduct.get(g.productId) ?? 0;
@@ -734,7 +810,6 @@ function AddStockModal({ branchId, onClose, onDone }: { branchId: string; onClos
                           <tr key={l.skuId} className="bg-zinc-50/60">
                             <td className="pl-10 text-sm text-zinc-600">
                               {l.detail || "-"}
-                              <span className="ml-2 font-mono text-[10px] text-zinc-300">{l.skuCode}</span>
                               {l.flag && <p className="text-[11px] text-amber-600">⚠ {l.flag}</p>}
                             </td>
                             <td className="text-right tabular-nums text-zinc-500">{lineCur}</td>

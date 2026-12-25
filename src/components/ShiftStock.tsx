@@ -19,7 +19,7 @@ export const CHANNEL_LABEL: Record<string, string> = {
 /** Money buckets in shift summaries: walk-in, Grab, and chat sales (POS LINE/FB/IG + online orders). */
 export const BUCKET_LABEL: Record<string, string> = { store: "หน้าร้าน", grab: "Grab", online: "Online" };
 
-export const PAYMENT_LABEL: Record<string, string> = { cash: "เงินสด", transfer: "โอน", qr: "QR", platform: "แพลตฟอร์ม (Grab)" };
+export const PAYMENT_LABEL: Record<string, string> = { cash: "เงินสด", transfer: "โอน", qr: "QR", platform: "Grab", online: "Online" };
 
 interface StockCountState {
   shift: {
@@ -67,6 +67,7 @@ export function useShiftStockCount(shiftId: string | undefined) {
   return useQuery({
     queryKey: ["shift-stock-count", shiftId],
     queryFn: () => apiFetch<StockCountState>(`/shifts/sessions/${shiftId}/stock-count`),
+    staleTime: 3_000, // bills keep coming in: refetch whenever it is opened again
     enabled: Boolean(shiftId),
   });
 }
@@ -134,11 +135,12 @@ export function StockSheet({
         },
       });
     },
-    onSuccess: (_res, phase) => {
+    onSuccess: async (_res, phase) => {
+      // Stay in the loading state until the saved count is back, so the inputs don't blink empty.
+      await qc.invalidateQueries({ queryKey: ["shift-stock-count", shiftId] });
       if (phase === "open") setBefore(null);
       else setAfter(null);
       setError(null);
-      qc.invalidateQueries({ queryKey: ["shift-stock-count", shiftId] });
       qc.invalidateQueries({ queryKey: ["shift-summary", shiftId] });
       onSaved?.(phase);
     },
@@ -234,8 +236,8 @@ export function StockSheet({
     return (
       <div className="flex flex-wrap items-center gap-2">
         {editable && (
-          <button className="btn-primary btn-sm" disabled={!complete(vals) || mutation.isPending} onClick={() => mutation.mutate(phase)}>
-            {doc ? "บันทึกใหม่" : phase === "open" ? "บันทึก Stock ก่อนขาย" : "บันทึก Stock หลังขาย"}
+          <button className="btn-primary btn-sm" disabled={!complete(vals) || mutation.isPending} aria-busy={mutation.isPending && mutation.variables === phase} onClick={() => mutation.mutate(phase)}>
+            {mutation.isPending && mutation.variables === phase ? "กำลังบันทึก..." : doc ? "บันทึกใหม่" : phase === "open" ? "บันทึก Stock ก่อนขาย" : "บันทึก Stock หลังขาย"}
           </button>
         )}
         <span className="text-xs text-zinc-500">{doc ? `บันทึกเมื่อ ${formatDateTime(doc.countedAt)}` : "ยังไม่ได้บันทึก"}</span>
@@ -351,7 +353,9 @@ export function ShiftSummaryView({ shiftId }: { shiftId: string }) {
   const query = useQuery({
     queryKey: ["shift-summary", shiftId],
     queryFn: () => apiFetch<ShiftSummary>(`/shifts/sessions/${shiftId}/summary`),
+    refetchOnMount: "always", // bills keep coming in: opening the summary must show the latest
   });
+  useShiftStockCount(shiftId); // the stock sheet below needs it; load it alongside instead of after
   if (query.isLoading) return <Notice>กำลังโหลด...</Notice>;
   if (query.error) return <p className="error-text">{errorMessage(query.error)}</p>;
   const d = query.data!;
@@ -376,7 +380,7 @@ export function ShiftSummaryView({ shiftId }: { shiftId: string }) {
             {shift.closedAt ? ` · ปิด ${formatDateTime(shift.closedAt)}` : " · ยังเปิดอยู่"}
           </p>
         </div>
-        <p className="text-xs text-zinc-500">เงินทอนตั้งต้น ฿{formatMoney(shift.openingFloat)}</p>
+        <p className="text-xs text-zinc-500">{query.isFetching ? "กำลังอัปเดตยอดล่าสุด..." : `เงินทอนตั้งต้น ฿${formatMoney(shift.openingFloat)}`}</p>
       </div>
 
       <section className="rounded-lg border border-zinc-200 bg-white px-4 pt-3 pb-5 shadow-sm">
@@ -487,7 +491,7 @@ export function ShiftSummaryView({ shiftId }: { shiftId: string }) {
         <Tile label="เงินสดที่ควรมี" value={d.cash.systemCashExpected} />
         <Tile label="เงินสดนับจริง" value={shift.closingCashCounted ?? undefined} />
         <Tile label="ส่วนต่างเงินสด" value={shift.cashVariance ?? undefined} warn={Boolean(shift.cashVariance)} />
-        <Tile label="โอน/QR ที่ควรมี" value={d.cash.systemTransferExpected} />
+        <Tile label="ยอดโอนที่ควรมี" value={d.cash.systemTransferExpected} />
         {shift.varianceReason && <p className="col-span-full text-xs text-zinc-500">เหตุผลส่วนต่าง: {shift.varianceReason}</p>}
       </section>
     </div>
@@ -500,14 +504,11 @@ const baht = (satang: number) => formatMoney(satang).replace(/\.00$/, "");
 /** "27/09/69" — the date as written at the top of the notebook page. */
 const notebookDate = (iso: string) => new Date(iso).toLocaleDateString("th-TH", { day: "2-digit", month: "2-digit", year: "2-digit" });
 
-/** Row label as written on paper: "ปกติ", "ปกติ (95)", "grab ปกติ (99)", "แถม ตลับ". */
+/** Row label as written on paper, always with the unit price: "ปกติ (99)", "Grab ปกติ (99)", "แถม ตลับ (0)". */
 function notebookLabel(r: ShiftSummary["salesLines"][number]) {
-  const [title, price] = splitPrice(r.groupName);
-  if (r.unitPrice === 0) return `แถม ${title}`;
-  const unit = baht(r.unitPrice);
-  const showPrice = r.channel !== "store" || !price || price !== `${unit} ฿`;
+  const [title] = splitPrice(r.groupName);
   const channel = r.channel === "store" ? "" : `${CHANNEL_LABEL[r.channel] ?? r.channel} `;
-  return `${channel}${title}${showPrice ? ` (${unit})` : ""}`;
+  return `${channel}${r.unitPrice === 0 ? "แถม " : ""}${title} (${baht(r.unitPrice)})`;
 }
 
 /** Tally marks in fives (||||/), the way sales are counted in the notebook. */

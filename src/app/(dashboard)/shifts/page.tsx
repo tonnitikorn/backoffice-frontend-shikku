@@ -5,10 +5,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/apiClient";
 import { useAuthStore } from "@/lib/authStore";
 import { useEffectiveBranchId } from "@/lib/useEffectiveBranch";
-import { bahtToSatang, formatDate, formatDateTime, formatMoney } from "@/lib/format";
+import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
 import { ActiveBadge, ConfirmDialog, EmptyRow, Field, Modal, Notice, PageHeader, Tabs, TextField, errorMessage } from "@/components/ui";
 import type { Branch } from "@/lib/types";
-import { ShiftSummaryModal, StockSheet, useShiftStockCount } from "@/components/ShiftStock";
+import { ApprovedShiftsPanel } from "./approved-report";
+import { CloseShiftPanel } from "@/components/CloseShift";
+import { ShiftSummaryModal } from "@/components/ShiftStock";
 
 interface ShiftSessionRow {
   _id: string;
@@ -36,7 +38,7 @@ interface ShiftDefinition {
   active: boolean;
 }
 
-type TabKey = "my" | "close" | "pending" | "schedule";
+type TabKey = "my" | "close" | "pending" | "approved" | "schedule";
 
 export default function ShiftsPage() {
   const role = useAuthStore((s) => s.user?.role);
@@ -47,14 +49,17 @@ export default function ShiftsPage() {
     { key: "close", label: "กะปัจจุบัน / ปิดกะ" },
   ];
   if (role === "admin" || role === "branch_manager") items.push({ key: "pending", label: "รออนุมัติ" });
-  if (role === "admin") items.push({ key: "schedule", label: "จัดตารางกะ" });
+  // The owner's report; the backend refuses other roles too.
+  if (role === "admin") items.push({ key: "approved", label: "รายงานกะที่อนุมัติแล้ว" }, { key: "schedule", label: "จัดตารางกะ" });
 
   return (
     <>
-      <PageHeader title="กะและปิดยอด" description="ตารางกะ การปิดกะ และการอนุมัติยอด" actions={<Tabs value={tab} onChange={setTab} items={items} />} />
+      <PageHeader title="กะและปิดยอด" description="ตารางกะ การปิดกะ และการอนุมัติยอด" />
+      <Tabs value={tab} onChange={setTab} items={items} />
       {tab === "my" && <MySchedulePanel />}
       {tab === "close" && <CloseShiftTab />}
       {tab === "pending" && <PendingPanel />}
+      {tab === "approved" && role === "admin" && <ApprovedShiftsPanel />}
       {tab === "schedule" && <SchedulePanel />}
     </>
   );
@@ -98,6 +103,7 @@ function MySchedulePanel() {
 
 function CloseShiftTab() {
   const branchId = useEffectiveBranchId();
+  const [closedShiftId, setClosedShiftId] = useState<string | null>(null);
   const query = useQuery({
     queryKey: ["current-shift", branchId],
     queryFn: () => apiFetch<{ item: ShiftSessionRow | null }>("/shifts/sessions/current", { query: { branchId } }),
@@ -105,121 +111,10 @@ function CloseShiftTab() {
   });
   if (!branchId) return <Notice>กรุณาเลือกสาขาจากแถบด้านบน</Notice>;
   if (query.isLoading) return <Notice>กำลังโหลด...</Notice>;
-  return <CloseShiftPanel key={query.data?.item?._id ?? "none"} branchId={branchId} shift={query.data?.item ?? null} />;
-}
-
-function CloseShiftPanel({ branchId, shift }: { branchId: string; shift: ShiftSessionRow | null }) {
-  const qc = useQueryClient();
-  const totalsQuery = useQuery({
-    queryKey: ["shift-totals", shift?._id],
-    queryFn: () => apiFetch<{ systemCashExpected: number; systemTransferExpected: number }>(`/shifts/sessions/${shift!._id}/expected-totals`),
-    enabled: Boolean(shift),
-  });
-
-  const [cashCounted, setCashCounted] = useState("");
-  const [transferCounted, setTransferCounted] = useState("");
-  const [carryForward, setCarryForward] = useState("");
-  const [varianceReason, setVarianceReason] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
-
-  const closeMutation = useMutation({
-    mutationFn: () => {
-      const cashCountedSatang = bahtToSatang(Number(cashCounted));
-      const carryForwardSatang = bahtToSatang(Number(carryForward));
-      return apiFetch(`/shifts/sessions/${shift!._id}/close`, {
-        method: "POST",
-        body: {
-          closingCashCounted: cashCountedSatang,
-          closingTransferCounted: bahtToSatang(Number(transferCounted) || 0),
-          carryForwardFloat: carryForwardSatang,
-          cashHandedIn: Math.max(0, cashCountedSatang - carryForwardSatang),
-          varianceReason: varianceReason || undefined,
-        },
-      });
-    },
-    onSuccess: () => {
-      setDone(true);
-      qc.invalidateQueries({ queryKey: ["current-shift", branchId] });
-    },
-    onError: (err) => setError(errorMessage(err)),
-  });
-
-  const stockQuery = useShiftStockCount(shift?._id);
-  const [showSummary, setShowSummary] = useState(false);
-
-  if (done) return <Notice>ปิดกะเรียบร้อย รอผู้จัดการอนุมัติ</Notice>;
+  const shift = query.data?.item;
+  if (closedShiftId && (!shift || shift._id === closedShiftId)) return <Notice>ปิดกะเรียบร้อย รอผู้จัดการอนุมัติ</Notice>;
   if (!shift) return <Notice>ยังไม่มีกะที่เปิดอยู่ในสาขานี้ (เปิดกะได้ที่หน้า POS)</Notice>;
-
-  const usesStockSheet = (stockQuery.data?.groups.length ?? 0) > 0;
-  const closeCounted = Boolean(stockQuery.data?.close);
-
-  return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-zinc-500">
-          เปิดกะเมื่อ {formatDateTime(shift.openedAt)} · เงินทอนตั้งต้น ฿{formatMoney(shift.openingFloat)}
-        </p>
-        <button className="btn-secondary" onClick={() => setShowSummary(true)}>
-          ดูสรุปกะ
-        </button>
-      </div>
-      {usesStockSheet && (
-        <StepCard
-          step={1}
-          title="ใบนับสต๊อก (ก่อนขาย / หลังขาย)"
-          done={closeCounted}
-          status={closeCounted ? "นับครบแล้ว ✓" : stockQuery.data?.open ? "นับก่อนขายแล้ว · รอนับหลังขาย" : "ยังไม่ได้นับ"}
-        >
-          <StockSheet shiftId={shift._id} />
-        </StepCard>
-      )}
-      {showSummary && <ShiftSummaryModal shiftId={shift._id} onClose={() => setShowSummary(false)} />}
-    <div className="card max-w-md p-6">
-      <h2 className="font-semibold text-zinc-900">{usesStockSheet ? "2. " : ""}ปิดกะ — นับเงิน</h2>
-      <div className="my-4 grid grid-cols-2 gap-2">
-        <div className="rounded-lg bg-primary-50 p-3">
-          <p className="text-xs text-primary-700">เงินสดที่ควรมี</p>
-          <p className="font-semibold text-primary-900 tabular-nums">฿{formatMoney(totalsQuery.data?.systemCashExpected)}</p>
-        </div>
-        <div className="rounded-lg bg-zinc-50 p-3">
-          <p className="text-xs text-zinc-500">โอน/QR ที่ควรมี</p>
-          <p className="font-semibold text-zinc-900 tabular-nums">฿{formatMoney(totalsQuery.data?.systemTransferExpected)}</p>
-        </div>
-      </div>
-      <div className="flex flex-col gap-3">
-        <TextField label="เงินสดที่นับจริง (บาท)" type="number" value={cashCounted} onChange={setCashCounted} />
-        <TextField label="ยอดโอน/QR ที่ตรวจจริง (บาท)" type="number" value={transferCounted} onChange={setTransferCounted} />
-        <TextField label="เงินทอนที่เหลือไว้ให้กะถัดไป (บาท)" type="number" value={carryForward} onChange={setCarryForward} />
-        <TextField label="เหตุผล (ถ้ามีส่วนต่าง)" value={varianceReason} onChange={setVarianceReason} />
-      </div>
-      {error && <p className="error-text mt-3">{error}</p>}
-      {usesStockSheet && !closeCounted && <p className="mt-3 text-xs text-amber-600">ต้องบันทึก Stock หลังขายก่อนจึงจะปิดกะได้</p>}
-      <button
-        className="btn-primary mt-5 w-full"
-        disabled={!cashCounted || !carryForward || closeMutation.isPending || (usesStockSheet && !closeCounted)}
-        onClick={() => closeMutation.mutate()}
-      >
-        ปิดกะ
-      </button>
-    </div>
-    </div>
-  );
-}
-
-function StepCard({ step, title, done, status, children }: { step: number; title: string; done: boolean; status?: string; children: React.ReactNode }) {
-  const [open, setOpen] = useState(!done);
-  return (
-    <div className="card p-5">
-      <button type="button" className="flex w-full items-center justify-between text-left" onClick={() => setOpen((o) => !o)}>
-        <h2 className="font-semibold text-zinc-900">
-          {step}. {title}
-        </h2>
-        <span className={`text-xs ${done ? "text-primary-700" : "text-amber-600"}`}>{status ?? (done ? "นับแล้ว ✓" : "ยังไม่ได้นับ")}</span>
-      </button>
-      {open && <div className="mt-4">{children}</div>}
-    </div>
-  );
+  return <CloseShiftPanel key={shift._id} branchId={branchId} shift={shift} onClosed={() => setClosedShiftId(shift._id)} />;
 }
 
 function PendingPanel() {
@@ -236,7 +131,10 @@ function PendingPanel() {
 
   const approveMutation = useMutation({
     mutationFn: (id: string) => apiFetch(`/shifts/sessions/${id}/approve`, { method: "POST" }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["pending-shifts"] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["pending-shifts"] });
+      qc.invalidateQueries({ queryKey: ["approved-shifts"] });
+    },
     onError: (err) => setError(errorMessage(err)),
   });
 
@@ -483,7 +381,7 @@ function ShiftDefinitionModal({ branchId, def, onClose, onSaved }: { branchId: s
           <button className="btn-secondary" onClick={onClose}>
             ยกเลิก
           </button>
-          <button className="btn-primary" disabled={!name || !startTime || !endTime || mutation.isPending} onClick={() => mutation.mutate()}>
+          <button className="btn-primary" disabled={!name || !startTime || !endTime || mutation.isPending} aria-busy={mutation.isPending} onClick={() => mutation.mutate()}>
             บันทึก
           </button>
         </>
@@ -562,7 +460,7 @@ function CalendarPanel({ branchId }: { branchId: string }) {
             ›
           </button>
         </div>
-        <button className="btn-primary btn-sm" disabled={publishMutation.isPending || drafts === 0} onClick={() => publishMutation.mutate()}>
+        <button className="btn-primary btn-sm" disabled={publishMutation.isPending || drafts === 0} aria-busy={publishMutation.isPending} onClick={() => publishMutation.mutate()}>
           เผยแพร่ ({drafts} ร่าง)
         </button>
       </div>
@@ -594,7 +492,7 @@ function CalendarPanel({ branchId }: { branchId: string }) {
           <input type="date" className="input input-sm" value={date} onChange={(e) => setDate(e.target.value)} />
         </Field>
         <div className="flex items-end">
-          <button className="btn-secondary btn-sm w-full py-1.5" disabled={!userId || !shiftDefinitionId || !date || addMutation.isPending} onClick={() => addMutation.mutate()}>
+          <button className="btn-secondary btn-sm w-full py-1.5" disabled={!userId || !shiftDefinitionId || !date || addMutation.isPending} aria-busy={addMutation.isPending} onClick={() => addMutation.mutate()}>
             + เพิ่มเข้าตาราง
           </button>
         </div>

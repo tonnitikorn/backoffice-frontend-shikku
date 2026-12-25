@@ -6,7 +6,8 @@ import { useAuthStore } from "./authStore";
 export function useEffectiveBranchId(): string | undefined {
   const user = useAuthStore((s) => s.user);
   const selectedBranchId = useAuthStore((s) => s.selectedBranchId);
+  // A branch picked by a previous user of this device must not stick to someone who does not belong to it.
+  if (user && user.role !== "admin") return selectedBranchId && user.branchIds.includes(selectedBranchId) ? selectedBranchId : user.branchIds[0];
   if (selectedBranchId) return selectedBranchId;
-  if (user && user.role !== "admin") return user.branchIds[0];
   return undefined;
 }

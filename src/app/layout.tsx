@@ -6,7 +6,7 @@ import { ServiceWorkerRegistration } from "@/components/ServiceWorkerRegistratio
 
 const plexThai = IBM_Plex_Sans_Thai({
   subsets: ["thai", "latin"],
-  weight: ["300", "400", "500", "600"],
+  weight: ["300", "400", "500", "600", "700"],
   display: "swap",
 });
 
@@ -23,7 +23,7 @@ export const viewport = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="th" className={`h-full antialiased ${plexThai.className}`}>
-      <body className="flex min-h-full flex-col bg-zinc-50 text-zinc-800">
+      <body className="flex min-h-full flex-col">
         <ServiceWorkerRegistration />
         <Providers>{children}</Providers>
       </body>

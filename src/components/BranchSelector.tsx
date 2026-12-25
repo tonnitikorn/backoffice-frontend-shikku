@@ -22,7 +22,7 @@ export function BranchSelector() {
   return (
     <select
       className="input input-sm w-auto min-w-44 py-1.5"
-      value={selectedBranchId ?? (user?.role === "admin" ? "" : branches[0]?._id)}
+      value={branches.some((b) => b._id === selectedBranchId) ? selectedBranchId! : user?.role === "admin" ? "" : branches[0]._id}
       onChange={(e) => setSelectedBranchId(e.target.value || null)}
     >
       {user?.role === "admin" && <option value="">ทุกสาขา</option>}

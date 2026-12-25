@@ -1,4 +1,5 @@
 import { useAuthStore } from './authStore';
+import { changesData, trackSaving } from './savingState';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api';
 
@@ -46,10 +47,19 @@ async function tryRefresh(): Promise<boolean> {
   return refreshPromise;
 }
 
-export async function apiFetch<T = unknown>(
-  path: string,
-  options: { method?: string; body?: unknown; query?: Record<string, string | number | boolean | undefined> } = {},
-): Promise<T> {
+interface ApiFetchOptions {
+  method?: string;
+  body?: unknown;
+  query?: Record<string, string | number | boolean | undefined>;
+}
+
+/** Requests that change data lock the page (SavingOverlay) until they finish. */
+export function apiFetch<T = unknown>(path: string, options: ApiFetchOptions = {}): Promise<T> {
+  const run = () => request<T>(path, options);
+  return changesData(options.method ?? 'GET', path) ? trackSaving(run) : run();
+}
+
+async function request<T>(path: string, options: ApiFetchOptions): Promise<T> {
   const { method = 'GET', body, query } = options;
 
   let url = `${API_URL}${path}`;
@@ -120,11 +130,17 @@ async function shrinkImage(file: File, maxSide = 1200): Promise<Blob> {
   }
 }
 
-export async function apiUpload<T = unknown>(
-  path: string,
-  file: File | Blob,
-  options: { field?: string; fields?: Record<string, string>; maxSide?: number } = {},
-): Promise<T> {
+interface ApiUploadOptions {
+  field?: string;
+  fields?: Record<string, string>;
+  maxSide?: number;
+}
+
+export function apiUpload<T = unknown>(path: string, file: File | Blob, options: ApiUploadOptions = {}): Promise<T> {
+  return trackSaving(() => upload<T>(path, file, options));
+}
+
+async function upload<T>(path: string, file: File | Blob, options: ApiUploadOptions): Promise<T> {
   const { field = 'image', fields = {}, maxSide = 1200 } = options;
   const name = file instanceof File ? file.name : 'image.jpg';
   const blob = file instanceof File ? await shrinkImage(file, maxSide) : file;

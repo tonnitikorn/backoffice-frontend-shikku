@@ -26,7 +26,7 @@ export const useAuthStore = create<AuthState>()(
       setAuth: ({ accessToken, refreshToken, user }) => set({ accessToken, refreshToken, user }),
       setPermissions: (permissions) => set({ permissions }),
       setSelectedBranchId: (branchId) => set({ selectedBranchId: branchId }),
-      clear: () => set({ accessToken: null, refreshToken: null, user: null, permissions: {} }),
+      clear: () => set({ accessToken: null, refreshToken: null, user: null, permissions: {}, selectedBranchId: null }),
     }),
     { name: 'shikkulens-auth' },
   ),

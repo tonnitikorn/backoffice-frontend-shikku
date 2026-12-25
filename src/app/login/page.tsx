@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiFetch, ApiClientError } from "@/lib/apiClient";
 import { useAuthHydrated, useAuthStore } from "@/lib/authStore";
-import type { AuthUser, PermissionMap } from "@/lib/types";
+import { homePathFor, type AuthUser, type PermissionMap } from "@/lib/types";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -16,10 +16,11 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const hydrated = useAuthHydrated();
   const alreadyLoggedIn = useAuthStore((s) => Boolean(s.accessToken && s.user));
+  const role = useAuthStore((s) => s.user?.role);
 
   useEffect(() => {
-    if (hydrated && alreadyLoggedIn) router.replace("/dashboard");
-  }, [hydrated, alreadyLoggedIn, router]);
+    if (hydrated && alreadyLoggedIn) router.replace(homePathFor(role));
+  }, [hydrated, alreadyLoggedIn, role, router]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -33,7 +34,7 @@ export default function LoginPage() {
       setAuth(data);
       const me = await apiFetch<{ permissions: PermissionMap }>("/auth/me");
       setPermissions(me.permissions);
-      router.push("/dashboard");
+      router.push(homePathFor(data.user.role));
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "เข้าสู่ระบบไม่สำเร็จ");
     } finally {
@@ -42,7 +43,7 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="flex flex-1 items-center justify-center bg-zinc-50 px-4">
+    <div className="flex flex-1 items-center justify-center px-4">
       <div className="w-full max-w-sm">
         <div className="mb-8 flex flex-col items-center text-center">
           {/* eslint-disable-next-line @next/next/no-img-element -- static brand logo */}

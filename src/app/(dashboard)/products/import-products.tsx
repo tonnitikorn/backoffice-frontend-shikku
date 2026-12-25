@@ -275,13 +275,14 @@ export function ImportProductsModal({ onClose, onImported }: { onClose: () => vo
             ยกเลิก
           </button>
           {canImport ? (
-            <button className="btn-primary" disabled={importMutation.isPending} onClick={() => importMutation.mutate()}>
+            <button className="btn-primary" disabled={importMutation.isPending} aria-busy={importMutation.isPending} onClick={() => importMutation.mutate()}>
               {importMutation.isPending ? "กำลังนำเข้า..." : `นำเข้า ${preview.newSkuCount} SKU`}
             </button>
           ) : (
             <button
               className="btn-primary"
               disabled={dataRows.length === 0 || mapping.name === undefined || previewMutation.isPending}
+              aria-busy={previewMutation.isPending}
               onClick={() => previewMutation.mutate()}
             >
               {previewMutation.isPending ? "กำลังตรวจสอบ..." : "ตรวจสอบข้อมูล"}

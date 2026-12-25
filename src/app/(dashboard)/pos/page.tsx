@@ -8,13 +8,12 @@ import { useIsOnline } from "@/components/OnlineStatusBanner";
 import { formatDate, formatMoney } from "@/lib/format";
 import type { ProductSku, ShiftSession, Customer } from "@/lib/types";
 import { Modal } from "@/components/ui";
-import { CHANNEL_LABEL, ShiftSummaryModal, StockSheet, useShiftStockCount } from "@/components/ShiftStock";
+import { ShiftSummaryModal, StockSheet, useShiftStockCount } from "@/components/ShiftStock";
+import { CloseShiftPanel } from "@/components/CloseShift";
+import { PAY_METHODS, PAY_METHOD_LABEL, channelOf, keepForChannel, type PayMethod } from "./pay-method";
 import { ProductGrid } from "./product-grid";
 import { SoldItemsModal, soldItemsKey } from "./sold-items";
-import { PromotionPicker, type PromotionOption } from "./promotion-picker";
-
-const POS_CHANNELS = ["store", "grab", "line", "facebook", "ig"] as const;
-type PosChannel = (typeof POS_CHANNELS)[number];
+import { PromotionPicker, quotedFor, type PromotionOption } from "./promotion-picker";
 
 interface CartLine {
   sku: ProductSku;
@@ -31,6 +30,7 @@ interface QuoteLine {
   unitPriceTiered: number;
   unitPriceFinal: number;
   lineTotal: number;
+  isGift?: boolean;
 }
 interface QuoteResult {
   lines: QuoteLine[];
@@ -41,7 +41,7 @@ interface QuoteResult {
 }
 
 interface PaymentLine {
-  method: "cash" | "transfer" | "qr" | "platform";
+  method: PayMethod;
   amount: string;
   referenceNo?: string;
 }
@@ -57,27 +57,61 @@ export default function PosPage() {
     enabled: Boolean(branchId),
   });
 
-  const [openingFloat, setOpeningFloat] = useState("");
+  const openPreviewQuery = useQuery({
+    queryKey: ["shift-open-preview", branchId],
+    queryFn: () =>
+      apiFetch<{ openingFloatExpected: number; hasSchedule: boolean; needsApproval: boolean }>("/shifts/sessions/open-preview", {
+        query: { branchId },
+      }),
+    enabled: Boolean(branchId) && !shiftQuery.isLoading && !shiftQuery.data?.item,
+  });
+  const openPreview = openPreviewQuery.data;
+  const [openingFloatInput, setOpeningFloat] = useState<string | null>(null); // null = not edited, prefill with expected
+  const openingFloat = openingFloatInput ?? (openPreview ? String(openPreview.openingFloatExpected / 100) : "");
+  const openingFloatSatang = Math.round(Number(openingFloat) * 100);
+  const floatDiffers = Boolean(openPreview) && openingFloat !== "" && openingFloatSatang !== openPreview!.openingFloatExpected;
+  const [floatReason, setFloatReason] = useState("");
+  const [approverEmail, setApproverEmail] = useState("");
+  const [approverPassword, setApproverPassword] = useState("");
+  const needsApproval = Boolean(openPreview?.needsApproval);
+  const canOpenShift =
+    openingFloat !== "" &&
+    Boolean(openPreview) &&
+    (!floatDiffers || floatReason.trim() !== "") &&
+    (!needsApproval || (approverEmail.trim() !== "" && approverPassword !== ""));
   const openShiftMutation = useMutation({
     mutationFn: () =>
       apiFetch("/shifts/sessions/open", {
         method: "POST",
-        body: { branchId, openingFloat: Math.round(Number(openingFloat) * 100) },
+        body: {
+          branchId,
+          openingFloat: openingFloatSatang,
+          ...(floatDiffers ? { openingFloatVarianceReason: floatReason.trim() } : {}),
+          ...(needsApproval ? { approverEmail: approverEmail.trim(), approverPassword } : {}),
+        },
       }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["current-shift", branchId] }),
+    onSuccess: () => {
+      setApproverPassword("");
+      setFloatReason("");
+      setOpeningFloat(null);
+      qc.invalidateQueries({ queryKey: ["current-shift", branchId] });
+      qc.invalidateQueries({ queryKey: ["shift-open-preview", branchId] });
+    },
   });
 
   const [cart, setCart] = useState<CartLine[]>([]);
-  const [channel, setChannel] = useState<PosChannel>("store");
+  const [payMethod, setPayMethod] = useState<PayMethod>("transfer");
+  const channel = channelOf([payMethod]); // Grab / Online are sales channels of their own; โอน / เงินสด = หน้าร้าน
   const [editingPrice, setEditingPrice] = useState<CartLine | null>(null);
   const [countPhase, setCountPhase] = useState<"open" | "close" | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
+  const [closedShiftId, setClosedShiftId] = useState<string | null>(null); // just closed here: show its summary
   const [soldItemsOpen, setSoldItemsOpen] = useState(false);
   const [customerPhone, setCustomerPhone] = useState("");
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [couponCode, setCouponCode] = useState("");
   const [promotionIds, setPromotionIds] = useState<string[]>([]);
-  const [manualPayments, setManualPayments] = useState<PaymentLine[] | null>(null); // null = single cash line that follows the net total
+  const [manualPayments, setManualPayments] = useState<PaymentLine[] | null>(null); // null = one payMethod line that follows the net total; set = split between โอน and เงินสด
   const [message, setMessage] = useState<string | null>(null);
   const [extrasOpen, setExtrasOpen] = useState(false);
   const cartRef = useRef<HTMLDivElement>(null);
@@ -133,9 +167,14 @@ export default function PosPage() {
   });
 
   const netTotal = quoteQuery.data?.netTotal ?? 0;
-  const defaultMethod: PaymentLine["method"] = channel === "grab" ? "platform" : channel === "store" ? "cash" : "transfer";
-  const payments: PaymentLine[] = manualPayments ?? [{ method: defaultMethod, amount: cart.length > 0 && netTotal > 0 ? (netTotal / 100).toFixed(2) : "" }];
+  const payments: PaymentLine[] = manualPayments ?? [{ method: payMethod, amount: cart.length > 0 && netTotal > 0 ? (netTotal / 100).toFixed(2) : "" }];
   const setPayments = (update: (prev: PaymentLine[]) => PaymentLine[]) => setManualPayments(update(payments));
+  const split = manualPayments !== null;
+  function pickPayMethod(method: PayMethod) {
+    setPromotionIds((ids) => keepForChannel(ids, quoteQuery.data?.promotionOptions, channelOf([method])));
+    setPayMethod(method);
+    setManualPayments(null);
+  }
   const paymentSum = payments.reduce((s, p) => s + Math.round((Number(p.amount) || 0) * 100), 0);
   const remaining = netTotal - paymentSum;
 
@@ -164,7 +203,7 @@ export default function PosPage() {
     onSuccess: () => {
       setMessage("บันทึกการขายสำเร็จ");
       setCart([]);
-      setChannel("store");
+      setPayMethod("transfer");
       setCustomer(null);
       setCustomerPhone("");
       setCouponCode("");
@@ -178,12 +217,19 @@ export default function PosPage() {
     onError: (err) =>
       setMessage(
         err instanceof ApiClientError
-          ? err.message === "Insufficient stock"
+          ? err.message === "สต๊อกในระบบไม่พอ"
             ? "สต๊อกในระบบไม่พอ — เลือกค่าสายตานั้นใหม่จากหน้าสินค้าแล้วกด “มีของจริง ขายได้”"
             : err.message
           : "เกิดข้อผิดพลาด",
       ),
   });
+
+  /** Stock after sales and the cash count share one window; refetch so bills sold since the last look are included. */
+  function openCloseShift() {
+    if (!shift) return;
+    for (const key of ["shift-totals", "shift-stock-count", "shift-summary"]) qc.invalidateQueries({ queryKey: [key, shift._id] });
+    setCountPhase("close");
+  }
 
   if (!branchId) return <p className="text-sm text-zinc-500">กรุณาเลือกสาขาจากแถบด้านบนก่อนใช้งาน POS</p>;
   if (shiftQuery.isLoading) return <p className="text-sm text-zinc-500">กำลังตรวจสอบสถานะกะ...</p>;
@@ -191,18 +237,57 @@ export default function PosPage() {
   if (!shift) {
     return (
       <div className="card mx-auto mt-8 w-full max-w-sm p-6">
+        {closedShiftId && <ShiftSummaryModal shiftId={closedShiftId} onClose={() => setClosedShiftId(null)} />}
         <h2 className="text-base font-semibold text-zinc-900">เปิดกะก่อนเริ่มขาย</h2>
         <p className="mt-1 mb-5 text-sm text-zinc-500">นับเงินทอนในลิ้นชักแล้วกรอกยอดเพื่อเริ่มกะ</p>
         <label className="label">เงินทอนตั้งต้น (บาท)</label>
         <input
-          className="input mb-3"
+          className="input mb-1"
           value={openingFloat}
           onChange={(e) => setOpeningFloat(e.target.value)}
           type="number"
+          min={0}
         />
+        {openPreview && (
+          <p className="mb-3 text-xs text-zinc-500">ยอดที่ควรมี (ยกมาจากกะก่อน) ฿{formatMoney(openPreview.openingFloatExpected)}</p>
+        )}
+        {openPreviewQuery.isError && <p className="mb-3 error-text">โหลดข้อมูลกะไม่สำเร็จ — ลองรีเฟรชหน้า</p>}
+        {floatDiffers && (
+          <>
+            <label className="label">เหตุผลที่ยอดไม่ตรง</label>
+            <input
+              className="input mb-3"
+              value={floatReason}
+              onChange={(e) => setFloatReason(e.target.value)}
+              placeholder="เช่น นับแล้วขาด 20 บาท"
+            />
+          </>
+        )}
+        {needsApproval && (
+          <div className="mb-3 rounded-md border border-amber-200 bg-amber-50 p-3">
+            <p className="mb-2 text-xs text-amber-800">วันนี้ไม่มีกะของคุณในตาราง — ให้ผู้จัดการสาขาหรือแอดมินกรอกอีเมลและรหัสผ่านเพื่ออนุมัติ</p>
+            <input
+              className="input mb-2"
+              value={approverEmail}
+              onChange={(e) => setApproverEmail(e.target.value)}
+              type="email"
+              placeholder="อีเมลผู้อนุมัติ"
+              autoComplete="off"
+            />
+            <input
+              className="input"
+              value={approverPassword}
+              onChange={(e) => setApproverPassword(e.target.value)}
+              type="password"
+              placeholder="รหัสผ่านผู้อนุมัติ"
+              autoComplete="new-password"
+            />
+          </div>
+        )}
         <button
           className="btn-primary w-full"
-          disabled={!openingFloat || openShiftMutation.isPending}
+          disabled={!canOpenShift || openShiftMutation.isPending}
+          aria-busy={openShiftMutation.isPending}
           onClick={() => openShiftMutation.mutate()}
         >
           เปิดกะ
@@ -233,22 +318,6 @@ export default function PosPage() {
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="tabs">
-            {POS_CHANNELS.map((c) => (
-              <button
-                key={c}
-                type="button"
-                className={`tab px-4 py-2 ${channel === c ? "tab-active" : ""}`}
-                onClick={() => {
-                  setChannel(c);
-                  setPromotionIds([]); // promotions are scoped per channel
-                  setManualPayments(null);
-                }}
-              >
-                {CHANNEL_LABEL[c]}
-              </button>
-            ))}
-          </div>
           <span className="text-sm text-zinc-500">
             กะวันที่ <span className="font-semibold text-zinc-900">{formatDate(shift.openedAt)}</span>
             <span className="ml-1 text-zinc-400">
@@ -258,19 +327,35 @@ export default function PosPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <CountButton label="Stock ก่อนขาย" done={Boolean(stockCountQuery.data?.open)} onClick={() => setCountPhase("open")} />
-          <CountButton label="Stock หลังขาย" done={Boolean(stockCountQuery.data?.close)} onClick={() => setCountPhase("close")} />
           <button className="btn-secondary" onClick={() => setSoldItemsOpen(true)}>
             ขายอะไรไปแล้ว
           </button>
           <button className="btn-secondary" onClick={() => setSummaryOpen(true)}>
             สรุปกะนี้
           </button>
+          <button className="btn-primary" onClick={openCloseShift}>
+            ปิดกะ
+          </button>
         </div>
       </div>
-      {countPhase && shift && (
+      {countPhase === "open" && (
         <Modal title="ใบนับสต๊อก" size="2xl" onClose={() => setCountPhase(null)}>
           <StockSheet shiftId={shift._id} />
-          {countPhase === "close" && <p className="mt-3 text-xs text-zinc-500">นับเสร็จแล้วไปปิดกะ (นับเงิน) ได้ที่เมนู กะและปิดยอด</p>}
+        </Modal>
+      )}
+      {countPhase === "close" && (
+        <Modal title="ปิดกะ" size="2xl" onClose={() => setCountPhase(null)}>
+          {cart.length > 0 && (
+            <p className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">ยังมีสินค้าในตะกร้าที่ไม่ได้ยืนยันการขาย — บันทึกบิลหรือล้างตะกร้าก่อนปิดกะ</p>
+          )}
+          <CloseShiftPanel
+            branchId={branchId}
+            shift={shift}
+            onClosed={() => {
+              setCountPhase(null);
+              setClosedShiftId(shift._id);
+            }}
+          />
         </Modal>
       )}
       {soldItemsOpen && shift && <SoldItemsModal shiftId={shift._id} onClose={() => setSoldItemsOpen(false)} />}
@@ -308,13 +393,14 @@ export default function PosPage() {
             {cart.length === 0 && <p className="my-4 rounded-lg bg-zinc-50 py-8 text-center text-sm text-zinc-400">แตะสินค้าทางซ้ายเพื่อเริ่มขาย</p>}
             <div className="flex flex-col divide-y divide-zinc-100">
               {cart.map((line) => {
-                const quoted = quoteQuery.data?.lines.find((l) => l.skuId === line.sku._id);
+                const quoted = quotedFor(quoteQuery.data?.lines, line.sku._id);
                 return (
                   <div key={line.sku._id} className="flex flex-col gap-2 py-3">
                     <div className="flex items-start justify-between gap-2">
                       <p className="text-sm leading-snug font-medium text-zinc-800">{line.label}</p>
                       <span className="shrink-0 text-sm font-semibold tabular-nums text-zinc-900">฿{formatMoney(quoted?.lineTotal ?? line.sku.priceRegular * line.qty)}</span>
                     </div>
+                    {(quoted?.giftQty ?? 0) > 0 && <p className="text-xs font-medium text-primary-700">แถมจากโปรโมชัน {quoted!.giftQty} ชิ้น</p>}
                     {isOversell(line) && (
                       <p className="text-xs text-amber-700">⚠ ขายเกินสต๊อก (ระบบมี {Math.max(line.stock ?? 0, 0)}) — จะแจ้งผู้จัดการตรวจ</p>
                     )}
@@ -356,6 +442,8 @@ export default function PosPage() {
             {cart.length > 0 && (
               <div className="border-t border-zinc-100 py-3">
                 <PromotionPicker
+                  branchId={branchId}
+                  onAddGift={addToCart}
                   options={quoteQuery.data?.promotionOptions}
                   selected={promotionIds}
                   onChange={(ids) => {
@@ -404,43 +492,62 @@ export default function PosPage() {
                 </div>
               )}
             </div>
-
-            <div className="space-y-2 border-t border-zinc-100 py-3">
-              <p className="label mb-0">ช่องทางชำระเงิน</p>
-              {payments.map((p, idx) => (
-                <div key={idx} className="flex gap-2">
-                  <select
-                    className="input w-auto"
-                    value={p.method}
-                    onChange={(e) => setPayments((prev) => prev.map((x, i) => (i === idx ? { ...x, method: e.target.value as PaymentLine["method"] } : x)))}
-                  >
-                    <option value="cash">เงินสด</option>
-                    <option value="transfer">โอน</option>
-                    <option value="qr">QR</option>
-                    <option value="platform">แพลตฟอร์ม (Grab)</option>
-                  </select>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    className="input min-w-0 flex-1 text-right tabular-nums"
-                    value={p.amount}
-                    onChange={(e) => setPayments((prev) => prev.map((x, i) => (i === idx ? { ...x, amount: e.target.value } : x)))}
-                  />
-                  {payments.length > 1 && (
-                    <button className="btn-ghost px-2 text-red-500" onClick={() => setPayments((prev) => prev.filter((_, i) => i !== idx))} aria-label="ลบช่องทางนี้">
-                      ×
-                    </button>
-                  )}
-                </div>
-              ))}
-              <button className="btn-ghost w-full justify-start px-2 text-primary-700" onClick={() => setPayments((prev) => [...prev, { method: "cash", amount: "" }])}>
-                + แบ่งจ่ายหลายช่องทาง
-              </button>
-            </div>
           </div>
 
-          {/* Always visible: totals and the confirm button. */}
+          {/* Always visible: how it is paid (which also sets the sales channel), totals and the confirm button. */}
           <div className="border-t border-zinc-200 bg-zinc-50/80 px-4 pt-3 pb-4">
+            <div className="mb-3 space-y-1.5">
+              <p className="label mb-0">ช่องทางชำระเงิน</p>
+              <div className="grid grid-cols-4 gap-1.5">
+                {PAY_METHODS.map((m) => {
+                  const on = !split && payMethod === m;
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      aria-pressed={on}
+                      className={`h-11 rounded-lg border text-sm font-medium ${on ? "border-primary-600 bg-primary-600 text-white" : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"}`}
+                      onClick={() => pickPayMethod(m)}
+                    >
+                      {PAY_METHOD_LABEL[m]}
+                    </button>
+                  );
+                })}
+              </div>
+              {split &&
+                payments.map((p, idx) => (
+                  <div key={idx} className="flex gap-2">
+                    <select
+                      className="input w-auto"
+                      aria-label={`ช่องทางที่ ${idx + 1}`}
+                      value={p.method}
+                      onChange={(e) => setPayments((prev) => prev.map((x, i) => (i === idx ? { ...x, method: e.target.value as PayMethod } : x)))}
+                    >
+                      <option value="transfer">โอน</option>
+                      <option value="cash">เงินสด</option>
+                    </select>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      aria-label={`จำนวนเงินช่องทางที่ ${idx + 1}`}
+                      className="input min-w-0 flex-1 text-right tabular-nums"
+                      value={p.amount}
+                      onChange={(e) => setPayments((prev) => prev.map((x, i) => (i === idx ? { ...x, amount: e.target.value } : x)))}
+                    />
+                  </div>
+                ))}
+              {split ? (
+                <button className="btn-ghost w-full justify-start px-2 text-red-500" onClick={() => setManualPayments(null)}>
+                  ยกเลิกแบ่งจ่าย
+                </button>
+              ) : (
+                channel === "store" && (
+                  <button className="btn-ghost w-full justify-start px-2 text-primary-700" onClick={() => setPayments((prev) => [...prev, { method: payMethod === "cash" ? "transfer" : "cash", amount: "" }])}>
+                    + แบ่งจ่าย โอน + เงินสด
+                  </button>
+                )
+              )}
+            </div>
             <div className="space-y-1 text-sm">
               <Row label="ยอดรวม" value={quoteQuery.data?.subtotal} />
               {(quoteQuery.data?.discountTotal ?? 0) > 0 && <Row label="ส่วนลด" value={quoteQuery.data?.discountTotal} />}
@@ -451,6 +558,7 @@ export default function PosPage() {
             <button
               className="btn-primary mt-3 w-full py-4 text-lg"
               disabled={cart.length === 0 || !quoteQuery.data || remaining !== 0 || createSaleMutation.isPending || !online}
+              aria-busy={createSaleMutation.isPending}
               onClick={() => createSaleMutation.mutate()}
             >
               {createSaleMutation.isPending ? "กำลังบันทึก..." : "ยืนยันการขาย"}

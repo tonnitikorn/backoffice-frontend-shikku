@@ -18,7 +18,7 @@ export default function AuditLogsPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-xl font-semibold tracking-tight text-zinc-900">Audit Log</h1>
+      <h1 className="text-2xl font-bold text-zinc-900">Audit Log</h1>
       <div className="table-wrap">
         <table className="data-table">
         <thead>

@@ -7,7 +7,19 @@ import { bahtToSatang, formatDate, formatMoney } from "@/lib/format";
 import { ActiveBadge, ConfirmDialog, EmptyRow, Field, Modal, PageHeader, Tabs, TextField, errorMessage } from "@/components/ui";
 import type { Branch } from "@/lib/types";
 
-type PromotionType = "percent" | "amount" | "buy_x_get_y" | "spend_x_get_y" | "coupon";
+type PromotionType = "percent" | "amount" | "buy_x_get_y" | "buy_x_get_gift" | "spend_x_get_y" | "coupon";
+
+type BuyScope = "lens" | "all" | "products";
+const BUY_SCOPE_LABEL: Record<BuyScope, string> = { lens: "คอนแทคเลนส์ทั้งหมด (คละรุ่นได้)", all: "สินค้าทุกอย่าง", products: "เฉพาะบางรุ่น (เลือกเอง)" };
+
+interface ProductOption {
+  _id: string;
+  name: string;
+}
+
+function useProductOptions(enabled = true) {
+  return useQuery({ queryKey: ["products", "all-active"], queryFn: () => apiFetch<{ items: ProductOption[] }>("/products", { query: { active: "true" } }), enabled });
+}
 
 interface Promotion {
   _id: string;
@@ -16,13 +28,16 @@ interface Promotion {
   scopeBranchIds: string[];
   scopeChannels: string[];
   startAt: string;
-  endAt: string;
+  endAt: string | null; // null = no end date
   stackable: boolean;
   config: {
     percentOff?: number;
     amountOff?: number;
     buyQty?: number;
     getQty?: number;
+    buyScope?: BuyScope;
+    buyProductIds?: string[];
+    giftProductIds?: string[];
     spendThreshold?: number;
     spendDiscountAmount?: number;
   };
@@ -41,20 +56,23 @@ interface Coupon {
 const TYPE_LABEL: Record<PromotionType, string> = {
   percent: "ลดเปอร์เซ็นต์",
   amount: "ลดจำนวนเงิน",
-  buy_x_get_y: "ซื้อ X แถม Y",
+  buy_x_get_y: "ซื้อ X ฟรีชิ้นถูกสุด",
+  buy_x_get_gift: "ซื้อครบ แถมสินค้า",
   spend_x_get_y: "ซื้อครบ X ลด Y",
   coupon: "คูปอง",
 };
 
 const CHANNELS = [
   { value: "store", label: "หน้าร้าน" },
+  { value: "online", label: "Online" },
+  { value: "grab", label: "Grab" },
   { value: "line", label: "LINE" },
   { value: "facebook", label: "Facebook" },
   { value: "ig", label: "Instagram" },
   { value: "other", label: "อื่นๆ" },
 ];
 
-function describeConfig(p: Promotion): string {
+function describeConfig(p: Promotion, productName: (id: string) => string): string {
   const c = p.config ?? {};
   switch (p.type) {
     case "percent":
@@ -62,7 +80,12 @@ function describeConfig(p: Promotion): string {
     case "amount":
       return `ลด ฿${formatMoney(c.amountOff)}`;
     case "buy_x_get_y":
-      return `ซื้อ ${c.buyQty ?? "-"} แถม ${c.getQty ?? "-"}`;
+      return `ซื้อ ${c.buyQty ?? "-"} ฟรี ${c.getQty ?? "-"} ชิ้นที่ถูกสุด`;
+    case "buy_x_get_gift": {
+      const names = (ids: string[] = []) => ids.slice(0, 2).map(productName).join(" / ") + (ids.length > 2 ? ` และอีก ${ids.length - 2} รายการ` : "");
+      const buying = c.buyScope === "products" ? names(c.buyProductIds) : BUY_SCOPE_LABEL[c.buyScope ?? "lens"];
+      return `ซื้อ ${buying} ครบ ${c.buyQty ?? "-"} แถม ${names(c.giftProductIds)} ${c.getQty ?? "-"} ชิ้น`;
+    }
     case "spend_x_get_y":
       return `ครบ ฿${formatMoney(c.spendThreshold)} ลด ฿${formatMoney(c.spendDiscountAmount)}`;
     default:
@@ -74,7 +97,7 @@ function promoStatus(p: Promotion): { label: string; cls: string } {
   if (!p.active) return { label: "ปิดใช้งาน", cls: "badge-muted" };
   const now = Date.now();
   if (new Date(p.startAt).getTime() > now) return { label: "ยังไม่เริ่ม", cls: "badge-warn" };
-  if (new Date(p.endAt).getTime() < now) return { label: "หมดอายุ", cls: "badge-muted" };
+  if (p.endAt && new Date(p.endAt).getTime() < now) return { label: "หมดอายุ", cls: "badge-muted" };
   return { label: "กำลังใช้งาน", cls: "badge-primary" };
 }
 
@@ -87,16 +110,14 @@ export default function PromotionsPage() {
       <PageHeader
         title="โปรโมชั่น"
         description="ส่วนลดและคูปองสำหรับหน้าร้านและออนไลน์"
-        actions={
-          <Tabs
-            value={tab}
-            onChange={setTab}
-            items={[
-              { key: "promotions", label: "โปรโมชั่น" },
-              { key: "coupons", label: "คูปอง" },
-            ]}
-          />
-        }
+      />
+      <Tabs
+        value={tab}
+        onChange={setTab}
+        items={[
+          { key: "promotions", label: "โปรโมชั่น" },
+          { key: "coupons", label: "คูปอง" },
+        ]}
       />
       {tab === "promotions" ? <PromotionsPanel /> : <CouponsPanel />}
     </>
@@ -106,6 +127,8 @@ export default function PromotionsPage() {
 function PromotionsPanel() {
   const qc = useQueryClient();
   const query = useQuery({ queryKey: ["promotions"], queryFn: () => apiFetch<{ items: Promotion[] }>("/promotions") });
+  const productsQuery = useProductOptions(Boolean(query.data?.items.some((p) => p.type === "buy_x_get_gift")));
+  const productName = (id: string) => productsQuery.data?.items.find((p) => p._id === id)?.name ?? "สินค้า";
   const [editing, setEditing] = useState<Promotion | "new" | null>(null);
   const [deleting, setDeleting] = useState<Promotion | null>(null);
 
@@ -142,9 +165,9 @@ function PromotionsPanel() {
                 <tr key={p._id}>
                   <td className="font-medium text-zinc-800">{p.name}</td>
                   <td>{TYPE_LABEL[p.type] ?? p.type}</td>
-                  <td className="text-zinc-500">{describeConfig(p)}</td>
+                  <td className="text-zinc-500">{describeConfig(p, productName)}</td>
                   <td className="whitespace-nowrap text-xs">
-                    {formatDate(p.startAt)} – {formatDate(p.endAt)}
+                    {formatDate(p.startAt)} – {p.endAt ? formatDate(p.endAt) : "ไม่จำกัด"}
                   </td>
                   <td>{p.stackable ? "ได้" : "-"}</td>
                   <td>
@@ -212,12 +235,16 @@ function PromotionFormModal({ promotion, onClose, onSaved }: { promotion: Promot
   const [name, setName] = useState(promotion?.name ?? "");
   const [type, setType] = useState<PromotionType>(promotion?.type ?? "percent");
   const [startAt, setStartAt] = useState(() => toDateInput(promotion?.startAt, new Date()));
-  const [endAt, setEndAt] = useState(() => toDateInput(promotion?.endAt, new Date(Date.now() + 30 * 86400000)));
+  const [endAt, setEndAt] = useState(() => toDateInput(promotion?.endAt ?? undefined, new Date(Date.now() + 30 * 86400000)));
+  const [noEnd, setNoEnd] = useState(promotion !== null && !promotion.endAt);
   const [stackable, setStackable] = useState(promotion?.stackable ?? false);
   const [percentOff, setPercentOff] = useState(c.percentOff !== undefined ? String(c.percentOff) : "10");
   const [amountOff, setAmountOff] = useState(baht(c.amountOff));
   const [buyQty, setBuyQty] = useState(c.buyQty !== undefined ? String(c.buyQty) : "2");
   const [getQty, setGetQty] = useState(c.getQty !== undefined ? String(c.getQty) : "1");
+  const [buyScope, setBuyScope] = useState<BuyScope>(c.buyScope ?? "lens");
+  const [buyProductIds, setBuyProductIds] = useState<string[]>(c.buyProductIds ?? []);
+  const [giftProductIds, setGiftProductIds] = useState<string[]>(c.giftProductIds ?? []);
   const [spendThreshold, setSpendThreshold] = useState(baht(c.spendThreshold));
   const [spendDiscountAmount, setSpendDiscountAmount] = useState(baht(c.spendDiscountAmount));
   const [channels, setChannels] = useState<string[]>(promotion?.scopeChannels ?? []);
@@ -232,6 +259,8 @@ function PromotionFormModal({ promotion, onClose, onSaved }: { promotion: Promot
         return { amountOff: bahtToSatang(Number(amountOff) || 0) };
       case "buy_x_get_y":
         return { buyQty: Number(buyQty), getQty: Number(getQty) };
+      case "buy_x_get_gift":
+        return { buyQty: Number(buyQty), getQty: Number(getQty), buyScope, ...(buyScope === "products" ? { buyProductIds } : {}), giftProductIds };
       case "spend_x_get_y":
         return { spendThreshold: bahtToSatang(Number(spendThreshold) || 0), spendDiscountAmount: bahtToSatang(Number(spendDiscountAmount) || 0) };
       default:
@@ -239,16 +268,20 @@ function PromotionFormModal({ promotion, onClose, onSaved }: { promotion: Promot
     }
   })();
 
+  const isGift = type === "buy_x_get_gift";
+  const wholeNumber = (v: string) => Number.isInteger(Number(v)) && Number(v) >= 1;
+  const giftReady = !isGift || (wholeNumber(buyQty) && wholeNumber(getQty) && giftProductIds.length > 0 && (buyScope !== "products" || buyProductIds.length > 0));
+
   const mutation = useMutation({
     mutationFn: () => {
-      const end = new Date(endAt);
+      const end = new Date(endAt || startAt);
       end.setHours(23, 59, 59, 999);
       const body = {
         name,
         type,
         startAt: new Date(startAt).toISOString(),
-        endAt: end.toISOString(),
-        stackable,
+        endAt: noEnd ? null : end.toISOString(),
+        stackable: isGift ? false : stackable, // a coupon cannot carry a gift
         config,
         scopeChannels: channels,
         scopeBranchIds: branchIds,
@@ -275,7 +308,7 @@ function PromotionFormModal({ promotion, onClose, onSaved }: { promotion: Promot
           <button className="btn-secondary" onClick={onClose}>
             ยกเลิก
           </button>
-          <button className="btn-primary" disabled={!name || !startAt || !endAt || mutation.isPending} onClick={() => mutation.mutate()}>
+          <button className="btn-primary" disabled={!name || !startAt || (!noEnd && !endAt) || !giftReady || mutation.isPending} aria-busy={mutation.isPending} onClick={() => mutation.mutate()}>
             บันทึก
           </button>
         </>
@@ -287,7 +320,8 @@ function PromotionFormModal({ promotion, onClose, onSaved }: { promotion: Promot
           <select className="input" value={type} onChange={(e) => setType(e.target.value as PromotionType)}>
             <option value="percent">ลดเปอร์เซ็นต์ (ต่อชิ้น)</option>
             <option value="amount">ลดจำนวนเงิน (ต่อชิ้น)</option>
-            <option value="buy_x_get_y">ซื้อ X แถม Y</option>
+            <option value="buy_x_get_gift">ซื้อครบกี่ชิ้น แถมสินค้าที่เลือก</option>
+            <option value="buy_x_get_y">ซื้อ X ชิ้น ฟรี Y ชิ้นที่ถูกที่สุดในบิล</option>
             <option value="spend_x_get_y">ซื้อครบ X บาท ลด Y บาท</option>
           </select>
         </Field>
@@ -299,6 +333,32 @@ function PromotionFormModal({ promotion, onClose, onSaved }: { promotion: Promot
             <TextField label="แถม (ชิ้น)" type="number" value={getQty} onChange={setGetQty} />
           </>
         )}
+        {isGift && (
+          <>
+            <TextField label="ซื้อครบ (ชิ้น/คู่)" type="number" value={buyQty} onChange={setBuyQty} />
+            <TextField label="แถม (ชิ้น)" type="number" value={getQty} onChange={setGetQty} />
+            <Field label="นับจากสินค้า" className="sm:col-span-2">
+              <select className="input" value={buyScope} onChange={(e) => setBuyScope(e.target.value as BuyScope)}>
+                {(Object.keys(BUY_SCOPE_LABEL) as BuyScope[]).map((s) => (
+                  <option key={s} value={s}>
+                    {BUY_SCOPE_LABEL[s]}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            {buyScope === "products" && (
+              <Field label="สินค้าที่ต้องซื้อ (คละกันได้)" className="sm:col-span-2">
+                <ProductMultiSelect value={buyProductIds} onChange={setBuyProductIds} />
+              </Field>
+            )}
+            <Field label="ของแถม (เลือกหลายอย่างได้ พนักงานจะเลือกให้ลูกค้าตอนขาย)" className="sm:col-span-2">
+              <ProductMultiSelect value={giftProductIds} onChange={setGiftProductIds} />
+            </Field>
+            <p className="text-xs text-zinc-500 sm:col-span-2">
+              ซื้อครบหลายรอบได้ของแถมเพิ่มตามรอบ เช่น ซื้อ {Number(buyQty) * 2 || "-"} แถม {Number(getQty) * 2 || "-"}
+            </p>
+          </>
+        )}
         {type === "spend_x_get_y" && (
           <>
             <TextField label="ยอดซื้อขั้นต่ำ (บาท)" type="number" value={spendThreshold} onChange={setSpendThreshold} />
@@ -306,7 +366,17 @@ function PromotionFormModal({ promotion, onClose, onSaved }: { promotion: Promot
           </>
         )}
         <TextField label="วันเริ่ม" type="date" value={startAt} onChange={setStartAt} className="col-start-1" />
-        <TextField label="วันสิ้นสุด" type="date" value={endAt} onChange={setEndAt} />
+        {noEnd ? (
+          <Field label="วันสิ้นสุด">
+            <div className="input flex items-center text-zinc-500">ไม่จำกัด</div>
+          </Field>
+        ) : (
+          <TextField label="วันสิ้นสุด" type="date" value={endAt} onChange={setEndAt} />
+        )}
+        <label className="flex items-center gap-2 text-sm text-zinc-700 sm:col-span-2">
+          <input type="checkbox" className="accent-primary-500" checked={noEnd} onChange={(e) => setNoEnd(e.target.checked)} />
+          ไม่จำกัดระยะเวลา (ใช้ได้จนกว่าจะกดปิดโปร)
+        </label>
 
         <Field label="ช่องทาง (ไม่เลือก = ทุกช่องทาง)" className="sm:col-span-2">
           <div className="flex flex-wrap gap-2">
@@ -327,13 +397,51 @@ function PromotionFormModal({ promotion, onClose, onSaved }: { promotion: Promot
           </div>
         </Field>
 
-        <label className="flex sm:col-span-2 items-center gap-2 text-sm text-zinc-700">
-          <input type="checkbox" className="accent-primary-500" checked={stackable} onChange={(e) => setStackable(e.target.checked)} />
-          ให้ซ้อนกับโปรโมชั่น/คูปองอื่นได้ (จำเป็นสำหรับผูกคูปอง)
-        </label>
+        {!isGift && (
+          <label className="flex sm:col-span-2 items-center gap-2 text-sm text-zinc-700">
+            <input type="checkbox" className="accent-primary-500" checked={stackable} onChange={(e) => setStackable(e.target.checked)} />
+            ให้ซ้อนกับโปรโมชั่น/คูปองอื่นได้ (จำเป็นสำหรับผูกคูปอง)
+          </label>
+        )}
       </div>
       {error && <p className="error-text mt-3">{error}</p>}
     </Modal>
+  );
+}
+
+/** Search and tick products; the ticked ones stay visible as removable chips. */
+function ProductMultiSelect({ value, onChange }: { value: string[]; onChange: (ids: string[]) => void }) {
+  const query = useProductOptions();
+  const [search, setSearch] = useState("");
+  const products = query.data?.items ?? [];
+  const term = search.trim().toLowerCase();
+  // "[ชีท]" products only hold sales history imported from the old sheet; they are never sold or given away.
+  const shown = products.filter((p) => !p.name.startsWith("[ชีท]") && (!term || p.name.toLowerCase().includes(term))).sort((a, b) => a.name.localeCompare(b.name, "th"));
+  const toggle = (id: string) => onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
+
+  return (
+    <div>
+      {value.length > 0 && (
+        <div className="mb-2 flex flex-wrap gap-1.5">
+          {value.map((id) => (
+            <button key={id} type="button" className="rounded-lg bg-primary-100 px-2.5 py-1 text-xs font-medium text-primary-900" onClick={() => toggle(id)} title="เอาออก">
+              {products.find((p) => p._id === id)?.name ?? "สินค้าที่ปิดการขาย"} ×
+            </button>
+          ))}
+        </div>
+      )}
+      <input className="input" type="search" placeholder="ค้นหาสินค้า" value={search} onChange={(e) => setSearch(e.target.value)} />
+      <div className="mt-2 max-h-44 overflow-y-auto rounded-lg border border-zinc-200">
+        {query.isLoading && <p className="p-3 text-sm text-zinc-500">กำลังโหลด...</p>}
+        {!query.isLoading && shown.length === 0 && <p className="p-3 text-sm text-zinc-500">ไม่พบสินค้า</p>}
+        {shown.map((p) => (
+          <label key={p._id} className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-sm text-zinc-800 hover:bg-primary-50">
+            <input type="checkbox" className="h-4 w-4 accent-primary-600" checked={value.includes(p._id)} onChange={() => toggle(p._id)} />
+            {p.name}
+          </label>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -460,7 +568,7 @@ function CouponFormModal({ coupon, onClose, onSaved }: { coupon: Coupon | null; 
           <button className="btn-secondary" onClick={onClose}>
             ยกเลิก
           </button>
-          <button className="btn-primary" disabled={!code || !promotionId || mutation.isPending} onClick={() => mutation.mutate()}>
+          <button className="btn-primary" disabled={!code || !promotionId || mutation.isPending} aria-busy={mutation.isPending} onClick={() => mutation.mutate()}>
             บันทึก
           </button>
         </>

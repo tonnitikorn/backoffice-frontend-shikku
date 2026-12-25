@@ -160,7 +160,7 @@ function SupplierFormModal({ supplier, onClose, onSaved }: { supplier: Supplier 
           <button className="btn-secondary" onClick={onClose}>
             ยกเลิก
           </button>
-          <button className="btn-primary" disabled={!form.name || mutation.isPending} onClick={() => mutation.mutate()}>
+          <button className="btn-primary" disabled={!form.name || mutation.isPending} aria-busy={mutation.isPending} onClick={() => mutation.mutate()}>
             บันทึก
           </button>
         </>

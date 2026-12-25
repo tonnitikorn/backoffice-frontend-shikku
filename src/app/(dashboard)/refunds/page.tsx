@@ -65,7 +65,7 @@ export default function RefundsPage() {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold tracking-tight text-zinc-900">คืนสินค้า / Refund</h1>
+        <h1 className="text-2xl font-bold text-zinc-900">คืนสินค้า / Refund</h1>
         <button className="btn-primary" onClick={() => setShowCreate(true)}>
           + สร้างคำขอคืนสินค้า
         </button>
@@ -136,6 +136,7 @@ export default function RefundsPage() {
               <button
                 className="btn-ghost text-red-500 hover:bg-red-50"
                 disabled={!rejectReason || rejectMutation.isPending}
+                aria-busy={rejectMutation.isPending}
                 onClick={() => rejectMutation.mutate({ id: selected._id, reason: rejectReason })}
               >
                 ปฏิเสธ
@@ -143,6 +144,7 @@ export default function RefundsPage() {
               <button
                 className="btn-primary"
                 disabled={approveMutation.isPending}
+                aria-busy={approveMutation.isPending}
                 onClick={() => approveMutation.mutate({ id: selected._id, amount: selected.totalRefundAmount })}
               >
                 อนุมัติ
@@ -250,6 +252,7 @@ function CreateRefundModal({ onClose, onCreated }: { onClose: () => void; onCrea
           <button
             className="btn-primary"
             disabled={!sale || !reason || createMutation.isPending}
+            aria-busy={createMutation.isPending}
             onClick={() => createMutation.mutate()}
           >
             ส่งคำขอ

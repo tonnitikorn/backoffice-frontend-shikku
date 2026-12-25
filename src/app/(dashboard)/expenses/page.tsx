@@ -198,7 +198,7 @@ function ExpenseFormModal({
           <button className="btn-secondary" onClick={onClose}>
             ยกเลิก
           </button>
-          <button className="btn-primary" disabled={!description || !(Number(amount) > 0) || !date || mutation.isPending} onClick={() => mutation.mutate()}>
+          <button className="btn-primary" disabled={!description || !(Number(amount) > 0) || !date || mutation.isPending} aria-busy={mutation.isPending} onClick={() => mutation.mutate()}>
             บันทึก
           </button>
         </>

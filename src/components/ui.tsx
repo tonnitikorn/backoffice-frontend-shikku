@@ -11,7 +11,7 @@ export function PageHeader({ title, description, actions }: { title: string; des
   return (
     <div className="flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
-        <h1 className="text-lg font-semibold tracking-tight text-zinc-900 sm:text-xl">{title}</h1>
+        <h1 className="text-xl font-bold text-zinc-900 sm:text-2xl">{title}</h1>
         {description && <p className="mt-0.5 text-sm text-zinc-500">{description}</p>}
       </div>
       {actions && <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">{actions}</div>}
@@ -19,15 +19,20 @@ export function PageHeader({ title, description, actions }: { title: string; des
   );
 }
 
+/**
+ * A page's sub-menu: a full-width bar under the PageHeader. For filters and
+ * either/or choices inside a page use the smaller `.tabs` pills instead, so the
+ * two never look alike.
+ */
 export function Tabs<T extends string>({ value, onChange, items }: { value: T; onChange: (v: T) => void; items: { key: T; label: string }[] }) {
   return (
-    <div className="tabs">
+    <nav aria-label="เมนูย่อย" className="page-tabs">
       {items.map((t) => (
-        <button key={t.key} type="button" className={`tab ${value === t.key ? "tab-active" : ""}`} onClick={() => onChange(t.key)}>
+        <button key={t.key} type="button" aria-current={value === t.key ? "page" : undefined} className={`page-tab ${value === t.key ? "page-tab-active" : ""}`} onClick={() => onChange(t.key)}>
           {t.label}
         </button>
       ))}
-    </div>
+    </nav>
   );
 }
 
@@ -136,6 +141,7 @@ export function ConfirmDialog({
           <button
             className="btn-danger"
             disabled={pending}
+            aria-busy={pending}
             onClick={async () => {
               setPending(true);
               setError(null);

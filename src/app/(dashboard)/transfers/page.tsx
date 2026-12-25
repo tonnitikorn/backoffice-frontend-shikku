@@ -37,7 +37,7 @@ export default function TransfersPage() {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold tracking-tight text-zinc-900">โอนสต๊อกระหว่างสาขา</h1>
+        <h1 className="text-2xl font-bold text-zinc-900">โอนสต๊อกระหว่างสาขา</h1>
         <button className="btn-primary" onClick={() => setShowCreate(true)}>
           + สร้างการโอน
         </button>
@@ -200,6 +200,7 @@ function CreateTransferModal({ onClose, onCreated }: { onClose: () => void; onCr
           <button
             className="btn-primary"
             disabled={!fromBranchId || !toBranchId || items.length === 0 || createMutation.isPending}
+            aria-busy={createMutation.isPending}
             onClick={() => createMutation.mutate()}
           >
             ส่งของ
@@ -291,7 +292,7 @@ function TransferDetailModal({ transferId, onClose, onChanged }: { transferId: s
         {cancelling && (
           <div className="mb-3 flex gap-2">
             <input className="input flex-1" placeholder="เหตุผลที่ยกเลิก" value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
-            <button className="btn-danger" disabled={!cancelReason || cancelMutation.isPending} onClick={() => cancelMutation.mutate()}>
+            <button className="btn-danger" disabled={!cancelReason || cancelMutation.isPending} aria-busy={cancelMutation.isPending} onClick={() => cancelMutation.mutate()}>
               ยืนยันยกเลิก
             </button>
           </div>

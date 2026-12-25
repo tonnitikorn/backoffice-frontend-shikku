@@ -19,19 +19,17 @@ export default function CustomersPage() {
       <PageHeader
         title="ลูกค้า / สมาชิก"
         description="ข้อมูลลูกค้า ยอดซื้อสะสม และระดับสมาชิก"
-        actions={
-          role === "admin" && (
-            <Tabs
-              value={tab}
-              onChange={setTab}
-              items={[
-                { key: "customers", label: "ลูกค้า" },
-                { key: "levels", label: "ระดับสมาชิก" },
-              ]}
-            />
-          )
-        }
       />
+      {role === "admin" && (
+        <Tabs
+          value={tab}
+          onChange={setTab}
+          items={[
+            { key: "customers", label: "ลูกค้า" },
+            { key: "levels", label: "ระดับสมาชิก" },
+          ]}
+        />
+      )}
       {tab === "customers" ? <CustomersPanel /> : <MemberLevelsPanel />}
     </>
   );
@@ -172,7 +170,7 @@ function CustomerFormModal({ customer, onClose, onSaved }: { customer: Customer 
           <button className="btn-secondary" onClick={onClose}>
             ยกเลิก
           </button>
-          <button className="btn-primary" disabled={!form.name || mutation.isPending} onClick={() => mutation.mutate()}>
+          <button className="btn-primary" disabled={!form.name || mutation.isPending} aria-busy={mutation.isPending} onClick={() => mutation.mutate()}>
             บันทึก
           </button>
         </>
@@ -319,7 +317,7 @@ function MemberLevelFormModal({ level, onClose, onSaved }: { level: MemberLevel 
           <button className="btn-secondary" onClick={onClose}>
             ยกเลิก
           </button>
-          <button className="btn-primary" disabled={!name || mutation.isPending} onClick={() => mutation.mutate()}>
+          <button className="btn-primary" disabled={!name || mutation.isPending} aria-busy={mutation.isPending} onClick={() => mutation.mutate()}>
             บันทึก
           </button>
         </>

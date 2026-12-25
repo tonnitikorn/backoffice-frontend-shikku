@@ -8,7 +8,8 @@ import { formatMoney, formatDateTime } from "@/lib/format";
 import type { Order, ProductSku, ShiftSession } from "@/lib/types";
 import { Modal } from "@/components/ui";
 import { ProductGrid } from "../pos/product-grid";
-import { PromotionPicker, type PromotionOption } from "../pos/promotion-picker";
+import { PromotionPicker, quotedFor, type PromotionOption } from "../pos/promotion-picker";
+import { EditBillModal } from "../pos/bill-edit";
 
 const STATUS_LABEL: Record<string, string> = {
   pending: "รอดำเนินการ",
@@ -19,8 +20,13 @@ const STATUS_LABEL: Record<string, string> = {
   cancelled: "ยกเลิก",
   refunded: "คืนเงินแล้ว",
 };
-const CHANNEL_LABEL: Record<string, string> = { line: "LINE", facebook: "Facebook", ig: "Instagram", other: "อื่นๆ", store: "หน้าร้าน" };
-const ONLINE_CHANNELS = ["line", "facebook", "ig", "other"] as const;
+const CHANNEL_LABEL: Record<string, string> = { online: "Online", grab: "Grab", line: "LINE", facebook: "Facebook", ig: "Instagram", other: "อื่นๆ", store: "หน้าร้าน" };
+/** Chat orders are logged as Online or Grab — the two buckets the shift summary splits non-store sales into. */
+const ORDER_CHANNELS = ["online", "grab"] as const;
+type OrderChannel = (typeof ORDER_CHANNELS)[number];
+type OrderPaymentMethod = "transfer" | "cash" | "platform";
+/** Orders can be edited until they ship; after that use a refund. */
+const EDITABLE_STATUSES = ["pending", "confirmed", "packed"];
 const NEXT_STATUS: Record<string, string[]> = {
   pending: ["confirmed", "cancelled"],
   confirmed: ["packed", "cancelled"],
@@ -35,6 +41,7 @@ export default function OnlineOrdersPage() {
   const branchId = useEffectiveBranchId();
   const qc = useQueryClient();
   const [showCreate, setShowCreate] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   const query = useQuery({
     queryKey: ["orders", branchId],
@@ -49,7 +56,7 @@ export default function OnlineOrdersPage() {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold tracking-tight text-zinc-900">ออเดอร์ออนไลน์ (แชท)</h1>
+        <h1 className="text-2xl font-bold text-zinc-900">ออเดอร์ออนไลน์ (แชท)</h1>
         <button className="btn-primary" disabled={!branchId} title={branchId ? undefined : "เลือกสาขาก่อน"} onClick={() => setShowCreate(true)}>
           + สร้างออเดอร์
         </button>
@@ -86,6 +93,12 @@ export default function OnlineOrdersPage() {
               </td>
               <td>
                 <div className="flex justify-end gap-3">
+                  {o.replacesOrderId && <span className="text-xs text-amber-700">แก้ไขแล้ว</span>}
+                  {EDITABLE_STATUSES.includes(o.orderStatus) && (
+                    <button className="link" onClick={() => setEditingId(o._id)}>
+                      แก้ไข
+                    </button>
+                  )}
                   {NEXT_STATUS[o.orderStatus]?.map((s) => (
                     <button
                       key={s}
@@ -103,6 +116,8 @@ export default function OnlineOrdersPage() {
         </tbody>
       </table>
       </div>
+
+      {editingId && <EditBillModal kind="order" id={editingId} billLabel="ออเดอร์" onClose={() => setEditingId(null)} onDone={() => setEditingId(null)} />}
 
       {showCreate && branchId && (
         <CreateOrderModal
@@ -129,7 +144,7 @@ interface OrderCartLine {
 }
 
 interface QuoteResult {
-  lines: { skuId: string; unitPriceFinal: number; lineTotal: number }[];
+  lines: { skuId: string; qty: number; unitPriceFinal: number; lineTotal: number; isGift?: boolean }[];
   subtotal: number;
   discountTotal: number;
   netTotal: number;
@@ -138,10 +153,10 @@ interface QuoteResult {
 
 /** Same picker as POS (model → color → power). Logged orders join the branch's open shift as "Online". */
 function CreateOrderModal({ branchId, onClose, onCreated }: { branchId: string; onClose: () => void; onCreated: () => void }) {
-  const [channel, setChannel] = useState("line");
+  const [channel, setChannel] = useState<OrderChannel>("online");
   const [cart, setCart] = useState<OrderCartLine[]>([]);
   const [promotionIds, setPromotionIds] = useState<string[]>([]);
-  const [paymentMethod, setPaymentMethod] = useState<"transfer" | "qr" | "cash">("transfer");
+  const [paymentMethod, setPaymentMethod] = useState<OrderPaymentMethod>("transfer");
   const [paidAmount, setPaidAmount] = useState<string | null>(null); // null = follows the net total
   const [shippingMethod, setShippingMethod] = useState("");
   const [shippingAddress, setShippingAddress] = useState("");
@@ -212,6 +227,7 @@ function CreateOrderModal({ branchId, onClose, onCreated }: { branchId: string; 
           <button
             className="btn-primary"
             disabled={cart.length === 0 || !quoteQuery.data || paidSatang > netTotal || createMutation.isPending}
+            aria-busy={createMutation.isPending}
             onClick={() => createMutation.mutate()}
           >
             บันทึกออเดอร์
@@ -224,9 +240,10 @@ function CreateOrderModal({ branchId, onClose, onCreated }: { branchId: string; 
           <ProductGrid branchId={branchId} onAdd={addToCart} />
         </div>
 
-        <div className="flex flex-col gap-3 md:col-span-2">
+        {/* Sticks to the top of the modal's scroll area so the cart stays in view while browsing products. */}
+        <div className="flex flex-col gap-3 md:sticky md:top-0 md:col-span-2 md:max-h-[calc(90vh-9.5rem)] md:self-start md:overflow-y-auto md:overscroll-contain md:pb-2">
           <div className="tabs">
-            {ONLINE_CHANNELS.map((c) => (
+            {ORDER_CHANNELS.map((c) => (
               <button
                 key={c}
                 type="button"
@@ -235,6 +252,8 @@ function CreateOrderModal({ branchId, onClose, onCreated }: { branchId: string; 
                   setChannel(c);
                   setPromotionIds([]); // promotions are scoped per channel
                   setPaidAmount(null);
+                  // Grab collects the money itself; chat orders are usually paid by transfer.
+                  setPaymentMethod(c === "grab" ? "platform" : "transfer");
                 }}
               >
                 {CHANNEL_LABEL[c]}
@@ -243,15 +262,15 @@ function CreateOrderModal({ branchId, onClose, onCreated }: { branchId: string; 
           </div>
 
           <p className={`rounded-lg px-3 py-2 text-xs ${shift ? "bg-sky-50 text-sky-800" : "bg-zinc-50 text-zinc-500"}`}>
-            {shift ? "ออเดอร์นี้จะรวมในสรุปกะที่เปิดอยู่ (แยกเป็นยอด Online)" : "ตอนนี้ไม่มีกะเปิดอยู่ — ออเดอร์จะไม่ถูกรวมในสรุปกะ"}
+            {shift ? `ออเดอร์นี้จะรวมในสรุปกะที่เปิดอยู่ (แยกเป็นยอด ${CHANNEL_LABEL[channel]})` : "ตอนนี้ไม่มีกะเปิดอยู่ — ออเดอร์จะไม่ถูกรวมในสรุปกะ"}
           </p>
 
           <div>
             <p className="label">ตะกร้า ({cart.reduce((n, l) => n + l.qty, 0)})</p>
             {cart.length === 0 && <p className="rounded-lg bg-zinc-50 py-6 text-center text-sm text-zinc-400">แตะสินค้าทางซ้ายเพื่อเพิ่ม</p>}
-            <div className="flex max-h-64 flex-col divide-y divide-zinc-100 overflow-y-auto">
+            <div className="flex flex-col divide-y divide-zinc-100">
               {cart.map((line) => {
-                const quoted = quoteQuery.data?.lines.find((l) => l.skuId === line.sku._id);
+                const quoted = quotedFor(quoteQuery.data?.lines, line.sku._id);
                 return (
                   <div key={line.sku._id} className="flex items-start gap-2 py-2">
                     <div className="min-w-0 flex-1">
@@ -276,6 +295,8 @@ function CreateOrderModal({ branchId, onClose, onCreated }: { branchId: string; 
 
           {cart.length > 0 && (
             <PromotionPicker
+              branchId={branchId}
+              onAddGift={addToCart}
               options={quoteQuery.data?.promotionOptions}
               selected={promotionIds}
               onChange={(ids) => {
@@ -301,8 +322,8 @@ function CreateOrderModal({ branchId, onClose, onCreated }: { branchId: string; 
             <label className="label">รับชำระแล้ว (เว้นว่าง = ยังไม่ได้รับ)</label>
             <div className="flex gap-2">
               <select className="input input-sm w-auto" value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value as typeof paymentMethod)}>
+                {channel === "grab" && <option value="platform">Grab เก็บเงิน</option>}
                 <option value="transfer">โอน</option>
-                <option value="qr">QR</option>
                 <option value="cash">เงินสด</option>
               </select>
               <input type="number" className="input input-sm flex-1" value={paid} onChange={(e) => setPaidAmount(e.target.value)} />

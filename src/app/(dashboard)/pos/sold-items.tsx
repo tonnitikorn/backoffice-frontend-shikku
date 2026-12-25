@@ -7,6 +7,8 @@ import { formatDateTime, formatMoney } from "@/lib/format";
 import { Modal, Notice, errorMessage } from "@/components/ui";
 import { BUCKET_LABEL, CHANNEL_LABEL, PAYMENT_LABEL } from "@/components/ShiftStock";
 import { skuLabel } from "./product-grid";
+import { useAuthStore } from "@/lib/authStore";
+import { EditBillModal, VoidBillDialog, type BillKind } from "./bill-edit";
 
 type Bucket = "store" | "grab" | "online";
 type BucketQty = Record<Bucket, number>;
@@ -35,6 +37,8 @@ interface SoldProduct {
 interface Bill {
   saleId: string;
   source: "pos" | "online_order";
+  edited: boolean;
+  orderStatus: string | null;
   createdAt: string;
   channel: string;
   bucket: Bucket;
@@ -46,6 +50,7 @@ interface Bill {
   payments: { method: string; amount: number }[];
 }
 interface SoldItems {
+  shift: { status: string; branchId: string };
   products: SoldProduct[];
   bills: Bill[];
   totals: { saleCount: number; itemQty: number; lensQty: number; giveawayQty: number; byBucket: BucketQty; netTotal: number };
@@ -57,8 +62,8 @@ export const soldItemsKey = (shiftId: string) => ["shift-sold-items", shiftId];
  * What the current shift has sold so far — by product (with each color/power) or bill by bill.
  * Online (chat) orders logged during the shift are included and kept apart as "Online".
  */
-export function SoldItemsModal({ shiftId, onClose }: { shiftId: string; onClose: () => void }) {
-  const [view, setView] = useState<"products" | "bills">("products");
+export function SoldItemsModal({ shiftId, onClose, initialView = "products" }: { shiftId: string; onClose: () => void; initialView?: "products" | "bills" }) {
+  const [view, setView] = useState<"products" | "bills">(initialView);
   const query = useQuery({
     queryKey: soldItemsKey(shiftId),
     queryFn: () => apiFetch<SoldItems>(`/shifts/sessions/${shiftId}/sold-items`),
@@ -107,7 +112,7 @@ function SoldItemsBody({ data, view, setView }: { data: SoldItems; view: "produc
       ) : view === "products" ? (
         <ProductTable products={data.products} />
       ) : (
-        <BillList bills={data.bills} />
+        <BillList bills={data.bills} shiftStatus={data.shift.status} />
       )}
     </div>
   );
@@ -177,9 +182,20 @@ function ProductRows({ product: p, open, onToggle }: { product: SoldProduct; ope
   );
 }
 
-function BillList({ bills }: { bills: Bill[] }) {
+function BillList({ bills, shiftStatus }: { bills: Bill[]; shiftStatus: string }) {
+  const role = useAuthStore((s) => s.user?.role);
+  // Staff fix bills only while the shift is still open; managers/admins can also fix past shifts.
+  const canModify = role === "admin" || role === "branch_manager" || shiftStatus === "open";
+  // Online orders are admin-only (as on the orders page) and only until they ship.
+  const canModifyBill = (b: Bill) => (b.source === "pos" ? canModify : role === "admin" && ["pending", "confirmed", "packed"].includes(b.orderStatus ?? ""));
+  const [action, setAction] = useState<{ type: "edit" | "void"; kind: BillKind; id: string; label: string } | null>(null);
   return (
     <div className="flex flex-col gap-3">
+      {shiftStatus !== "open" && canModify && (
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">กะนี้ปิดแล้ว — ถ้าแก้ไขหรือยกเลิกบิล ระบบจะคำนวณยอดเงินที่ควรมีและส่วนต่างเงินสดของกะนี้ใหม่</p>
+      )}
+      {action?.type === "edit" && <EditBillModal kind={action.kind} id={action.id} billLabel={action.label} onClose={() => setAction(null)} onDone={() => setAction(null)} />}
+      {action?.type === "void" && <VoidBillDialog kind={action.kind} id={action.id} billLabel={action.label} onClose={() => setAction(null)} onDone={() => setAction(null)} />}
       {bills.map((b, idx) => (
         <div key={b.saleId} className="rounded-lg border border-zinc-200 p-3">
           <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
@@ -197,6 +213,7 @@ function BillList({ bills }: { bills: Bill[] }) {
             </p>
             <p className="font-semibold tabular-nums text-zinc-900">฿{formatMoney(b.netTotal)}</p>
           </div>
+          {b.edited && <p className="-mt-1 mb-2 text-xs text-amber-700">แก้ไขแล้ว</p>}
           <div className="flex flex-col gap-0.5">
             {b.items.map((i, k) => (
               <div key={k} className="flex justify-between gap-2 text-zinc-600">
@@ -213,6 +230,24 @@ function BillList({ bills }: { bills: Bill[] }) {
             {b.discountTotal > 0 && <>ส่วนลด ฿{formatMoney(b.discountTotal)} · </>}
             {b.payments.length === 0 ? "ยังไม่ได้รับชำระ" : b.payments.map((p) => `${PAYMENT_LABEL[p.method] ?? p.method} ฿${formatMoney(p.amount)}`).join(" + ")}
           </p>
+          {canModifyBill(b) && (
+            <div className="mt-2 flex justify-end gap-4 border-t border-zinc-100 pt-2 text-xs">
+              <button
+                type="button"
+                className="link"
+                onClick={() => setAction({ type: "edit", kind: b.source === "pos" ? "sale" : "order", id: b.saleId, label: `บิลที่ ${bills.length - idx}` })}
+              >
+                แก้ไขบิล
+              </button>
+              <button
+                type="button"
+                className="link-danger"
+                onClick={() => setAction({ type: "void", kind: b.source === "pos" ? "sale" : "order", id: b.saleId, label: `บิลที่ ${bills.length - idx}` })}
+              >
+                ยกเลิกบิล
+              </button>
+            </div>
+          )}
         </div>
       ))}
     </div>

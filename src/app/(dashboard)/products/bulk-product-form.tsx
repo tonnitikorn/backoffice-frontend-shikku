@@ -111,10 +111,12 @@ export function formatPower(p: number): string {
   return p === 0 ? "0.00" : p.toFixed(2);
 }
 
-export function PowersInput({ value, onChange }: { value: number[]; onChange: (v: number[]) => void }) {
+/** `existing` = powers the product already has (edit mode): shown locked, never re-selected. */
+export function PowersInput({ value, onChange, existing = [] }: { value: number[]; onChange: (v: number[]) => void; existing?: number[] }) {
   const [custom, setCustom] = useState("");
   const selected = new Set(value);
-  const sorted = (list: number[]) => Array.from(new Set(list)).sort((a, b) => b - a);
+  const have = new Set(existing);
+  const sorted = (list: number[]) => Array.from(new Set(list.filter((p) => !have.has(p)))).sort((a, b) => b - a);
   const toggle = (p: number) => onChange(sorted(selected.has(p) ? value.filter((x) => x !== p) : [...value, p]));
   const addCustom = () => {
     const nums = custom
@@ -125,15 +127,23 @@ export function PowersInput({ value, onChange }: { value: number[]; onChange: (v
     if (nums.length) onChange(sorted([...value, ...nums]));
     setCustom("");
   };
-  const extra = value.filter((p) => !POWER_OPTIONS.includes(p));
+  const extra = Array.from(new Set([...value, ...existing]))
+    .filter((p) => !POWER_OPTIONS.includes(p))
+    .sort((a, b) => b - a);
 
   const chip = (p: number) => (
     <button
       key={p}
       type="button"
+      disabled={have.has(p)}
+      title={have.has(p) ? "มีแล้ว" : undefined}
       onClick={() => toggle(p)}
       className={`rounded-md border px-1.5 py-1 font-mono text-xs tabular-nums transition-colors ${
-        selected.has(p) ? "border-primary-400 bg-primary-400 text-primary-900" : "border-zinc-200 text-zinc-500 hover:border-primary-300"
+        have.has(p)
+          ? "cursor-default border-zinc-200 bg-zinc-100 text-zinc-400"
+          : selected.has(p)
+            ? "border-primary-400 bg-primary-400 text-primary-900"
+            : "border-zinc-200 text-zinc-500 hover:border-primary-300"
       }`}
     >
       {formatPower(p)}
@@ -144,7 +154,12 @@ export function PowersInput({ value, onChange }: { value: number[]; onChange: (v
     <div>
       <div className="mb-2 flex flex-wrap items-center gap-3 text-xs">
         <span className="text-zinc-500">
-          เลือกแล้ว <b className="text-zinc-800">{value.length}</b> ค่า
+          {existing.length > 0 && (
+            <>
+              มีแล้ว <b className="text-zinc-800">{existing.length}</b> ค่า (สีเทา) ·{" "}
+            </>
+          )}
+          {existing.length > 0 ? "เพิ่มใหม่" : "เลือกแล้ว"} <b className="text-zinc-800">{value.length}</b> ค่า
         </span>
         <button type="button" className="link" onClick={() => onChange(sorted([...value, ...POWER_OPTIONS.filter((p) => p >= -6)]))}>
           เลือก 0.00 ถึง -6.00
@@ -285,7 +300,7 @@ export function StockGrid({
   );
 }
 
-function stockToBody(stock: StockMap, modelIndexMap: Map<number, number>) {
+export function stockToBody(stock: StockMap, modelIndexMap: Map<number, number>) {
   return Object.entries(stock)
     .map(([key, v]) => {
       const [m, color, power] = key.split("|");
@@ -299,7 +314,7 @@ function restoreColorCase(entries: ReturnType<typeof stockToBody>, colors: Color
   return entries.map((e) => ({ ...e, color: e.color === null ? null : (colors.find((c) => c.name.toLowerCase() === e.color)?.name ?? e.color) }));
 }
 
-function BranchPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+export function BranchPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const branchesQuery = useQuery({ queryKey: ["branches"], queryFn: () => apiFetch<{ items: Branch[] }>("/branches") });
   return (
     <select className="input input-sm w-auto" value={value} onChange={(e) => onChange(e.target.value)}>
@@ -461,11 +476,11 @@ export function BulkProductModal({ onClose, onCreated }: { onClose: () => void; 
             ยกเลิก
           </button>
           {canCreate ? (
-            <button className="btn-primary" disabled={createMutation.isPending} onClick={() => createMutation.mutate()}>
+            <button className="btn-primary" disabled={createMutation.isPending} aria-busy={createMutation.isPending} onClick={() => createMutation.mutate()}>
               {createMutation.isPending ? "กำลังสร้าง..." : `สร้าง ${currentPreview!.totalSkus} SKU`}
             </button>
           ) : (
-            <button className="btn-primary" disabled={!canPreview || needsBranch || previewMutation.isPending} onClick={() => previewMutation.mutate()}>
+            <button className="btn-primary" disabled={!canPreview || needsBranch || previewMutation.isPending} aria-busy={previewMutation.isPending} onClick={() => previewMutation.mutate()}>
               ตรวจสอบก่อนสร้าง
             </button>
           )}
@@ -690,7 +705,7 @@ export function AddColorsModal({
           <button className="btn-secondary" onClick={onClose}>
             ยกเลิก
           </button>
-          <button className="btn-primary" disabled={colors.length === 0 || needsBranch || mutation.isPending} onClick={() => mutation.mutate()}>
+          <button className="btn-primary" disabled={colors.length === 0 || needsBranch || mutation.isPending} aria-busy={mutation.isPending} onClick={() => mutation.mutate()}>
             เพิ่ม {colors.length} สี · {total} SKU{stockTotal > 0 && ` · ${stockTotal} ชิ้น`}
           </button>
         </>

@@ -33,7 +33,39 @@ export function skuLabel(productName: string, colorName: string | undefined, pow
   return [productName, colorName, power === undefined || power === null ? undefined : power === 0 ? "0.00 (ปกติ)" : power.toFixed(2)].filter(Boolean).join(" · ");
 }
 
-type AddToCart = (sku: ProductSku, label: string, stock?: number) => void;
+export type AddToCart = (sku: ProductSku, label: string, stock?: number) => void;
+
+/** Adds a model that has exactly one SKU without opening the picker. */
+async function addSingle(item: CatalogItem, branchId: string, onAdd: AddToCart) {
+  const opts = await apiFetch<PosOptions>(`/products/${item._id}/pos-options`, { query: { branchId } });
+  const sku = opts.skus[0];
+  if (sku) onAdd(sku, skuLabel(item.name, opts.variants.find((v) => v._id === sku.variantId)?.colorName, sku.power), sku.qtyOnHand);
+}
+
+/** One gift choice of a promotion: a tap adds it, or opens the color/power picker when the model has several. */
+export function GiftAdder({ productId, name, branchId, onAdd }: { productId: string; name: string; branchId: string; onAdd: AddToCart }) {
+  const [picking, setPicking] = useState(false);
+  const catalog = useQuery({
+    queryKey: ["pos-catalog", branchId],
+    queryFn: () => apiFetch<{ items: CatalogItem[] }>("/products/pos/catalog", { query: { branchId } }),
+    staleTime: 30_000,
+  });
+  const item = catalog.data?.items.find((i) => i._id === productId);
+  return (
+    <>
+      <button
+        type="button"
+        className="btn-secondary"
+        disabled={!item}
+        onClick={() => item && (item.skuCount === 1 && item.qtyOnHand > 0 ? addSingle(item, branchId, onAdd) : setPicking(true))}
+      >
+        + {name}
+        {item && item.qtyOnHand <= 0 && <span className="text-xs text-red-500">(หมด)</span>}
+      </button>
+      {picking && item && <PowerPicker item={item} branchId={branchId} onClose={() => setPicking(false)} onAdd={onAdd} />}
+    </>
+  );
+}
 
 export function ProductGrid({ branchId, onAdd }: { branchId: string; onAdd: AddToCart }) {
   const [search, setSearch] = useState("");
@@ -41,6 +73,12 @@ export function ProductGrid({ branchId, onAdd }: { branchId: string; onAdd: AddT
   const [inStockOnly, setInStockOnly] = useState(true);
   const [picking, setPicking] = useState<CatalogItem | null>(null);
   const [scanMessage, setScanMessage] = useState<string | null>(null);
+  // Switching category starts a fresh browse: a leftover search would hide everything in the new category.
+  function pickCategory(id: string) {
+    setCategoryId(id);
+    setSearch("");
+    setScanMessage(null);
+  }
 
   const catalog = useQuery({
     queryKey: ["pos-catalog", branchId],
@@ -64,12 +102,6 @@ export function ProductGrid({ branchId, onAdd }: { branchId: string; onAdd: AddT
       (!inStockOnly || term !== "" || i.qtyOnHand > 0),
   );
 
-  async function addSingle(item: CatalogItem) {
-    const opts = await apiFetch<PosOptions>(`/products/${item._id}/pos-options`, { query: { branchId } });
-    const sku = opts.skus[0];
-    if (sku) onAdd(sku, skuLabel(item.name, opts.variants.find((v) => v._id === sku.variantId)?.colorName, sku.power), sku.qtyOnHand);
-  }
-
   /** Barcode scanners type the code then press Enter: add that exact SKU without opening the picker. */
   async function onScan() {
     const code = search.trim();
@@ -89,38 +121,44 @@ export function ProductGrid({ branchId, onAdd }: { branchId: string; onAdd: AddT
 
   return (
     <div className="@container flex flex-col gap-3">
-      <div className="sticky top-16 z-10 -mb-1 flex flex-col gap-3 bg-zinc-50 pt-1 pb-1 sm:top-0 sm:pt-0">
-        <input
-          className="input py-2.5"
-          type="search"
-          enterKeyHint="search"
-          autoComplete="off"
-          placeholder="ค้นหารุ่น / สแกน Barcode แล้วกด Enter"
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setScanMessage(null);
-          }}
-          onKeyDown={(e) => e.key === "Enter" && onScan()}
-        />
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Chip active={categoryId === ""} onClick={() => setCategoryId("")}>
+      <div className="sticky top-16 z-10 -mb-1 flex flex-col gap-3 rounded-xl bg-[#e3f0f1]/95 pt-1 pb-1 sm:top-0 sm:pt-0">
+        <div className="flex gap-2">
+          <input
+            className="input min-w-0 flex-1 py-2.5"
+            type="search"
+            enterKeyHint="search"
+            autoComplete="off"
+            placeholder="ค้นหารุ่น / สแกน Barcode แล้วกด Enter"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setScanMessage(null);
+            }}
+            onKeyDown={(e) => e.key === "Enter" && onScan()}
+          />
+          <label
+            className={`flex shrink-0 cursor-pointer items-center gap-2 rounded-lg border bg-white px-3.5 text-sm font-medium text-zinc-700 transition hover:border-primary-400 ${
+              inStockOnly ? "border-primary-600" : "border-zinc-300"
+            }`}
+          >
+            <input type="checkbox" className="h-5 w-5 accent-primary-600" checked={inStockOnly} onChange={(e) => setInStockOnly(e.target.checked)} />
+            เฉพาะที่มีของ
+          </label>
+        </div>
+        <div className="grid grid-cols-3 gap-2 @lg:grid-cols-4 @2xl:grid-cols-6">
+          <Chip active={categoryId === ""} onClick={() => pickCategory("")}>
             ทั้งหมด
           </Chip>
           {categories.map(([id, name]) => (
-            <Chip key={id} active={categoryId === id} onClick={() => setCategoryId(id)}>
+            <Chip key={id} active={categoryId === id} onClick={() => pickCategory(id)}>
               {name}
             </Chip>
           ))}
           {items.some((i) => !i.category) && (
-            <Chip active={categoryId === "none"} onClick={() => setCategoryId("none")}>
+            <Chip active={categoryId === "none"} onClick={() => pickCategory("none")}>
               ไม่ระบุหมวด
             </Chip>
           )}
-          <label className="ml-auto flex min-h-10 items-center gap-2 px-1 text-sm text-zinc-500">
-            <input type="checkbox" className="h-5 w-5 accent-primary-600" checked={inStockOnly} onChange={(e) => setInStockOnly(e.target.checked)} />
-            เฉพาะที่มีของ
-          </label>
         </div>
       </div>
       {scanMessage && <p className="text-sm text-amber-600">{scanMessage}</p>}
@@ -128,19 +166,19 @@ export function ProductGrid({ branchId, onAdd }: { branchId: string; onAdd: AddT
       {catalog.isLoading && <p className="py-10 text-center text-sm text-zinc-400">กำลังโหลดสินค้า...</p>}
       {!catalog.isLoading && visible.length === 0 && <p className="py-10 text-center text-sm text-zinc-400">ไม่พบสินค้า</p>}
       {/* Columns follow the space next to the cart, not the screen width. */}
-      <div className="grid grid-cols-2 gap-3 @lg:grid-cols-3 @3xl:grid-cols-4 @5xl:grid-cols-5">
+      <div className="grid grid-cols-2 gap-2.5 @sm:grid-cols-3 @lg:grid-cols-4 @2xl:grid-cols-5 @5xl:grid-cols-6">
         {visible.map((item) => (
           <button
             key={item._id}
             type="button"
-            onClick={() => (item.skuCount === 1 && item.qtyOnHand > 0 ? addSingle(item) : setPicking(item))}
+            onClick={() => (item.skuCount === 1 && item.qtyOnHand > 0 ? addSingle(item, branchId, onAdd) : setPicking(item))}
             className={`group flex flex-col overflow-hidden rounded-xl border bg-white text-left transition select-none hover:border-primary-300 hover:shadow-sm active:scale-[0.98] active:border-primary-400 ${
               item.qtyOnHand > 0 ? "border-zinc-200" : "border-zinc-100 opacity-60"
             }`}
           >
             <ProductImage src={item.image} name={item.name} className="aspect-[4/3]" />
-            <div className="flex flex-1 flex-col gap-0.5 p-2.5">
-              <span className="line-clamp-2 text-[15px] font-medium leading-snug text-zinc-900">{item.name}</span>
+            <div className="flex flex-1 flex-col gap-0.5 p-2">
+              <span className="line-clamp-2 text-sm font-medium leading-snug text-zinc-900">{item.name}</span>
               <span className="text-sm font-semibold text-zinc-700">
                 ฿{formatMoney(item.priceMin).replace(/\.00$/, "")}
                 {item.priceMax !== item.priceMin && `–${formatMoney(item.priceMax).replace(/\.00$/, "")}`}
@@ -160,8 +198,11 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
   return (
     <button
       type="button"
+      aria-pressed={active}
       onClick={onClick}
-      className={`min-h-9 rounded-full px-4 py-1.5 text-sm transition ${active ? "bg-primary-600 text-white" : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200"}`}
+      className={`flex h-11 items-center justify-center rounded-lg border px-2 text-center text-[13px] leading-tight font-medium transition active:scale-[0.98] ${
+        active ? "border-primary-600 bg-primary-600 text-white" : "border-zinc-300 bg-white text-zinc-700 hover:border-primary-400 hover:bg-primary-50"
+      }`}
     >
       {children}
     </button>
@@ -205,12 +246,15 @@ function PowerPicker({ item, branchId, onClose, onAdd }: { item: CatalogItem; br
   // One price for every power → show it once in the header instead of on each button.
   const prices = new Set(skus.map((s) => s.priceRegular));
   const uniformPrice = prices.size === 1 ? skus[0].priceRegular : null;
+  // Plain (0.00) first: it's the most common pick. Prices sit on the group label, not on every button.
   const powerGroups = [
+    { label: "ปกติ (ไม่มีค่าสายตา)", skus: skus.filter((s) => s.power === 0) },
     { label: "สายตาสั้น (−)", skus: skus.filter((s) => s.power != null && s.power < 0) },
-    { label: "ไม่มีค่าสายตา", skus: skus.filter((s) => s.power === 0) },
     { label: "สายตายาว (+)", skus: skus.filter((s) => s.power != null && s.power > 0) },
     { label: "อื่น ๆ", skus: skus.filter((s) => s.power == null) },
-  ].filter((g) => g.skus.length > 0);
+  ]
+    .filter((g) => g.skus.length > 0)
+    .map((g) => ({ ...g, price: uniformPrice === null ? priceRange(g.skus.map((s) => s.priceRegular)) : null }));
 
   function add(sku: ProductSku & { qtyOnHand: number }, confirmed = false) {
     if (adjustMode) {
@@ -264,7 +308,6 @@ function PowerPicker({ item, branchId, onClose, onAdd }: { item: CatalogItem; br
                       >
                         {v.images[0] && <img src={assetUrl(v.images[0])} alt="" className="h-7 w-7 rounded-md object-cover" />}
                         {v.colorName || "(ไม่ระบุ)"}
-                        <span className="text-xs text-zinc-400">{qty}</span>
                       </button>
                     );
                   })}
@@ -340,13 +383,17 @@ function PowerPicker({ item, branchId, onClose, onAdd }: { item: CatalogItem; br
                 )}
                 {powerGroups.map((group) => (
                   <div key={group.label}>
-                    {powerGroups.length > 1 && <p className="mb-1.5 text-xs font-medium text-zinc-500">{group.label}</p>}
-                    <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-5">
+                    {(powerGroups.length > 1 || group.price) && (
+                      <p className="mb-1.5 text-xs font-medium text-zinc-500">
+                        {group.label}
+                        {group.price && <span className="ml-1.5 font-semibold text-zinc-800">{group.price}</span>}
+                      </p>
+                    )}
+                    <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-5 lg:grid-cols-6">
                       {group.skus.map((s) => (
                         <PowerButton
                           key={s._id}
                           sku={s}
-                          showPrice={uniformPrice === null}
                           addedCount={adjustMode ? 0 : (addedCounts[s._id] ?? 0)}
                           selected={adjusting?._id === s._id}
                           onClick={() => add(s)}
@@ -369,32 +416,36 @@ function formatPrice(satang: number) {
   return formatMoney(satang).replace(/\.00$/, "");
 }
 
+function priceRange(prices: number[]) {
+  const lo = Math.min(...prices);
+  const hi = Math.max(...prices);
+  return lo === hi ? `฿${formatPrice(lo)}` : `฿${formatPrice(lo)}–${formatPrice(hi)}`;
+}
+
 function formatPower(power: number) {
-  return power === 0 ? "0.00" : power > 0 ? `+${power.toFixed(2)}` : power.toFixed(2);
+  return power === 0 ? "ปกติ" : power > 0 ? `+${power.toFixed(2)}` : power.toFixed(2);
 }
 
 /** Power on top, price (only when it varies) in the middle, stock as a separate badge at the bottom. Sold-out stays tappable (asks to confirm). */
 function PowerButton({
   sku,
-  showPrice,
   addedCount,
   selected,
   onClick,
 }: {
   sku: ProductSku & { qtyOnHand: number };
-  showPrice: boolean;
   addedCount: number;
   selected: boolean;
   onClick: () => void;
 }) {
   const qty = sku.qtyOnHand;
   const out = qty <= 0;
-  const stockClass = out ? "bg-red-50 text-red-600" : qty <= 2 ? "bg-amber-100 text-amber-700" : "bg-emerald-50 text-emerald-700";
+  const stockClass = out ? "text-red-600 font-medium" : qty <= 2 ? "text-amber-600 font-medium" : "text-zinc-400";
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`relative flex flex-col items-center gap-1 rounded-xl border px-1 py-2.5 tabular-nums transition hover:border-primary-400 hover:bg-primary-50 active:scale-[0.97] ${
+      className={`relative flex flex-col items-center gap-0.5 rounded-lg border px-1 py-2 tabular-nums transition hover:border-primary-400 hover:bg-primary-50 active:scale-[0.97] ${
         selected
           ? "border-sky-500 bg-sky-50 ring-2 ring-sky-200"
           : addedCount > 0
@@ -409,9 +460,8 @@ function PowerButton({
           {addedCount}
         </span>
       )}
-      <span className={`text-lg leading-none font-semibold ${out ? "text-zinc-500" : "text-zinc-900"}`}>{sku.power == null ? sku.skuCode : formatPower(sku.power)}</span>
-      {showPrice && <span className="text-xs font-medium text-zinc-700">฿{formatPrice(sku.priceRegular)}</span>}
-      <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${stockClass}`}>{out ? "หมด" : `เหลือ ${qty}`}</span>
+      <span className={`text-base leading-tight font-semibold ${out ? "text-zinc-400" : "text-zinc-900"}`}>{sku.power == null ? sku.skuCode : formatPower(sku.power)}</span>
+      <span className={`text-[11px] leading-none ${stockClass}`}>{out ? "หมด" : `เหลือ ${qty}`}</span>
     </button>
   );
 }
@@ -479,7 +529,7 @@ function StockAdjustPanel({ sku, branchId, label, onDone }: { sku: ProductSku & 
       </div>
       {mutation.isError && <p className="text-xs text-red-600">{mutation.error instanceof ApiClientError ? mutation.error.message : "เกิดข้อผิดพลาด"}</p>}
       <div className="flex gap-2">
-        <button type="button" className="btn-primary btn-sm" disabled={!valid || mutation.isPending} onClick={() => mutation.mutate()}>
+        <button type="button" className="btn-primary btn-sm" disabled={!valid || mutation.isPending} aria-busy={mutation.isPending} onClick={() => mutation.mutate()}>
           บันทึกจำนวนใหม่
         </button>
         <button type="button" className="btn-secondary btn-sm" onClick={onDone}>

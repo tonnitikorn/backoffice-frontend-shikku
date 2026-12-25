@@ -16,7 +16,7 @@ interface UserRow {
   active: boolean;
 }
 
-const ROLE_LABEL: Record<Role, string> = { admin: "Admin", branch_manager: "ผู้จัดการสาขา", staff: "พนักงาน" };
+const ROLE_LABEL: Record<Role, string> = { admin: "Admin", branch_manager: "ผู้จัดการสาขา", staff: "พนักงาน", accountant: "ฝ่ายบัญชี" };
 
 type TabKey = "defaults" | "branches" | "users" | "stock-groups";
 
@@ -28,18 +28,16 @@ export default function SettingsPage() {
       <PageHeader
         title="ตั้งค่าระบบ"
         description="จัดการสาขา ผู้ใช้งาน และค่าตั้งต้นของระบบ"
-        actions={
-          <Tabs
-            value={tab}
-            onChange={setTab}
-            items={[
-              { key: "branches", label: "สาขา" },
-              { key: "users", label: "ผู้ใช้งาน" },
-              { key: "stock-groups", label: "กลุ่มนับสต๊อก" },
-              { key: "defaults", label: "ค่าตั้งต้น" },
-            ]}
-          />
-        }
+      />
+      <Tabs
+        value={tab}
+        onChange={setTab}
+        items={[
+          { key: "branches", label: "สาขา" },
+          { key: "users", label: "ผู้ใช้งาน" },
+          { key: "stock-groups", label: "กลุ่มนับสต๊อก" },
+          { key: "defaults", label: "ค่าตั้งต้น" },
+        ]}
       />
 
       {tab === "defaults" && <DefaultsPanel />}
@@ -142,6 +140,7 @@ function DefaultsPanel() {
                     <button
                       className="btn-secondary btn-sm"
                       disabled={!dirty || saveMutation.isPending}
+                      aria-busy={saveMutation.isPending}
                       onClick={() => {
                         try {
                           saveMutation.mutate({ key, value: parseInputValue(edits[key], value) });
@@ -284,7 +283,7 @@ function BranchFormModal({ branch, onClose, onSaved }: { branch: Branch | null; 
           <button className="btn-secondary" onClick={onClose}>
             ยกเลิก
           </button>
-          <button className="btn-primary" disabled={!code || !name || mutation.isPending} onClick={() => mutation.mutate()}>
+          <button className="btn-primary" disabled={!code || !name || mutation.isPending} aria-busy={mutation.isPending} onClick={() => mutation.mutate()}>
             บันทึก
           </button>
         </>
@@ -450,7 +449,7 @@ function UserFormModal({ user, branches, onClose, onSaved }: { user: UserRow | n
           <button className="btn-secondary" onClick={onClose}>
             ยกเลิก
           </button>
-          <button className="btn-primary" disabled={!name || !email || !passwordOk || mutation.isPending} onClick={() => mutation.mutate()}>
+          <button className="btn-primary" disabled={!name || !email || !passwordOk || mutation.isPending} aria-busy={mutation.isPending} onClick={() => mutation.mutate()}>
             บันทึก
           </button>
         </>
@@ -469,9 +468,10 @@ function UserFormModal({ user, branches, onClose, onSaved }: { user: UserRow | n
             <option value="staff">พนักงาน</option>
             <option value="branch_manager">ผู้จัดการสาขา</option>
             <option value="admin">Admin</option>
+            <option value="accountant">ฝ่ายบัญชี (เห็นเฉพาะเมนูบัญชี)</option>
           </select>
         </Field>
-        {role !== "admin" && (
+        {role !== "admin" && role !== "accountant" && (
           <Field label="สาขาที่เข้าถึงได้" className="sm:col-span-2">
             <div className="flex flex-wrap gap-2">
               {branches.map((b) => {
@@ -557,7 +557,7 @@ function StockGroupsPanel() {
       </p>
       <div className="flex flex-wrap justify-end gap-2">
         {!query.isLoading && groups.length === 0 && (
-          <button className="btn-secondary" disabled={bootstrapMutation.isPending} onClick={() => bootstrapMutation.mutate()}>
+          <button className="btn-secondary" disabled={bootstrapMutation.isPending} aria-busy={bootstrapMutation.isPending} onClick={() => bootstrapMutation.mutate()}>
             สร้างกลุ่มเริ่มต้นจากสินค้าที่มี
           </button>
         )}
@@ -686,7 +686,7 @@ function StockGroupFormModal({ group, nextSortOrder, onClose, onSaved }: { group
           <button className="btn-secondary" onClick={onClose}>
             ยกเลิก
           </button>
-          <button className="btn-primary" disabled={!name || selected.size === 0 || saveMutation.isPending} onClick={() => saveMutation.mutate()}>
+          <button className="btn-primary" disabled={!name || selected.size === 0 || saveMutation.isPending} aria-busy={saveMutation.isPending} onClick={() => saveMutation.mutate()}>
             บันทึก
           </button>
         </>
