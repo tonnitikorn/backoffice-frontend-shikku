@@ -3,12 +3,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/apiClient";
 import { useAuthStore } from "@/lib/authStore";
+import { useEffectiveBranchId } from "@/lib/useEffectiveBranch";
 import type { Branch } from "@/lib/types";
 
 export function BranchSelector() {
   const user = useAuthStore((s) => s.user);
   const selectedBranchId = useAuthStore((s) => s.selectedBranchId);
   const setSelectedBranchId = useAuthStore((s) => s.setSelectedBranchId);
+
+  const effectiveBranchId = useEffectiveBranchId();
 
   const { data } = useQuery({
     queryKey: ["branches"],
@@ -18,6 +21,12 @@ export function BranchSelector() {
   const branches = (data?.items ?? []).filter((b) => b.active).filter((b) => user?.role === "admin" || user?.branchIds.includes(b._id));
 
   if (branches.length === 0) return null;
+
+  // Staff see where they are working but cannot switch: the branch is chosen once, before the shift (StaffBranchGate).
+  if (user?.role === "staff") {
+    const name = branches.find((b) => b._id === effectiveBranchId)?.name;
+    return name ? <span className="truncate px-1 text-sm font-semibold text-zinc-800">{name}</span> : null;
+  }
 
   return (
     <select

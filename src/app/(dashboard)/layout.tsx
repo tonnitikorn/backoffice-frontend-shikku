@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useAuthHydrated, useAuthStore } from "@/lib/authStore";
 import { BranchSelector } from "@/components/BranchSelector";
+import { StaffBranchGate } from "@/components/StaffBranchGate";
 import { OnlineStatusBanner } from "@/components/OnlineStatusBanner";
 import { NavIcon, type NavIconName } from "@/components/NavIcon";
 import { homePathFor, type Role } from "@/lib/types";
@@ -29,6 +30,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
     items: [
       { href: "/pos", label: "ขายหน้าร้าน (POS)", icon: "pos" },
       { href: "/shifts", label: "กะและปิดยอด", icon: "shift" },
+      { href: "/schedule", label: "ตารางกะ", icon: "schedule", roles: ["admin"] },
       { href: "/online-orders", label: "ออเดอร์ออนไลน์", icon: "online", roles: ["admin"] },
       { href: "/refunds", label: "คืนสินค้า", icon: "refund" },
       { href: "/promotions", label: "โปรโมชั่น", icon: "promotion", roles: ["admin"] },
@@ -238,7 +240,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
         </header>
         <main className="flex-1 px-4 pt-2 pb-6 lg:px-6">
-          <div className="mx-auto flex max-w-[1600px] flex-col gap-6">{children}</div>
+          <div className="mx-auto flex max-w-[1600px] flex-col gap-6"><StaffBranchGate>{children}</StaffBranchGate></div>
         </main>
       </div>
     </div>

@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, ApiClientError } from "@/lib/apiClient";
-import { useEffectiveBranchId } from "@/lib/useEffectiveBranch";
+import { useEffectiveBranchId, useReleaseWorkBranch } from "@/lib/useEffectiveBranch";
 import { useIsOnline } from "@/components/OnlineStatusBanner";
 import { formatDate, formatMoney } from "@/lib/format";
 import type { ProductSku, ShiftSession, Customer } from "@/lib/types";
@@ -48,6 +48,7 @@ interface PaymentLine {
 
 export default function PosPage() {
   const branchId = useEffectiveBranchId();
+  const { release } = useReleaseWorkBranch();
   const qc = useQueryClient();
   const online = useIsOnline();
 
@@ -237,7 +238,15 @@ export default function PosPage() {
   if (!shift) {
     return (
       <div className="card mx-auto mt-8 w-full max-w-sm p-6">
-        {closedShiftId && <ShiftSummaryModal shiftId={closedShiftId} onClose={() => setClosedShiftId(null)} />}
+        {closedShiftId && (
+          <ShiftSummaryModal
+            shiftId={closedShiftId}
+            onClose={() => {
+              setClosedShiftId(null);
+              release();
+            }}
+          />
+        )}
         <h2 className="text-base font-semibold text-zinc-900">เปิดกะก่อนเริ่มขาย</h2>
         <p className="mt-1 mb-5 text-sm text-zinc-500">นับเงินทอนในลิ้นชักแล้วกรอกยอดเพื่อเริ่มกะ</p>
         <label className="label">เงินทอนตั้งต้น (บาท)</label>
