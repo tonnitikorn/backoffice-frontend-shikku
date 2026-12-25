@@ -1,13 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/apiClient";
 import { useAuthStore } from "@/lib/authStore";
 import { bahtToSatang, formatMoney } from "@/lib/format";
 import { ActiveBadge, ConfirmDialog, EmptyRow, Field, Modal, PageHeader, Tabs, TextField, errorMessage } from "@/components/ui";
 import type { Branch, Brand, Category, Product, ProductSku } from "@/lib/types";
-import { AddColorsModal, BranchPicker, BulkProductModal, PowersInput, StockGrid, stockKey, stockToBody, type StockMap } from "./bulk-product-form";
+import { AddColorsModal, BranchPicker, BulkProductModal, ColorsInput, PowersInput, StockGrid, colorsToBody, stockKey, stockToBody, suggestColorCode, type ColorRow, type StockMap } from "./bulk-product-form";
 import { useEffectiveBranchId } from "@/lib/useEffectiveBranch";
 import { ImportProductsModal } from "./import-products";
 import { ProductImages } from "./product-images";
@@ -524,20 +524,28 @@ function ProductFormModal({
   // Edit mode: new powers are added to every color, like the add-product form.
   // Targets = each color, plus "no color" when the product has no colors or has SKUs without one.
   const [newPowers, setNewPowers] = useState<number[]>([]);
+  // Edit mode: new colors get every power in the grid below (the ones the product has plus the ones being added).
+  const [newColors, setNewColors] = useState<ColorRow[]>([]);
   const effectiveBranchId = useEffectiveBranchId();
   const [stockBranchId, setStockBranchId] = useState(effectiveBranchId ?? "");
   // Only cells the user typed in; untouched cells show the branch's current count.
   const [stockEdits, setStockEdits] = useState<StockMap>({});
   const variantIdByName = (name: string | null) => (name === null ? undefined : variants.find((v) => (v.colorName ?? "").toLowerCase() === name.toLowerCase())?._id);
-  // Grid columns are the colors (or one "จำนวน" column when the product has none).
-  const gridColors = variants.map((v) => v.colorName ?? "");
-  const skuAt = (color: string | null, power: number) =>
-    skus.find((s) => (s.variantId || undefined) === (variants.length === 0 ? undefined : variantIdByName(color)) && s.power === power);
+  const isNewColor = (name: string | null) => name !== null && newColors.some((c) => c.name.toLowerCase() === name.toLowerCase());
+  const skuAt = (color: string | null, power: number) => {
+    const variantId = variantIdByName(color);
+    if (color !== null && !variantId) return undefined; // a color not saved yet
+    return skus.find((s) => (s.variantId || undefined) === variantId && s.power === power);
+  };
   const currentQty = (skuId: string) => stockLevels.find((l) => l.skuId === skuId && l.branchId === stockBranchId)?.qtyOnHand ?? 0;
   const gridPowers = Array.from(new Set([...skus.filter((s) => s.power != null).map((s) => s.power as number), ...newPowers])).sort((a, b) => b - a);
+  // Grid columns are the colors, or one "จำนวน" column when the product has none.
+  // Products without powers only show the new colors here: their existing stock is edited per SKU.
+  const existingColumns: (string | null)[] = gridPowers.length === 0 ? [] : variants.length > 0 ? variants.map((v) => v.colorName ?? "") : skus.length > 0 || newColors.length === 0 ? [null] : [];
+  const gridColors = [...existingColumns, ...newColors.map((c) => c.name)];
   const baseStock: StockMap = {};
   if (stockBranchId) {
-    for (const c of gridColors.length > 0 ? gridColors : [null])
+    for (const c of gridColors)
       for (const p of gridPowers) {
         const sku = skuAt(c, p);
         if (sku) baseStock[stockKey(0, c, p)] = String(currentQty(sku._id));
@@ -552,8 +560,16 @@ function ProductFormModal({
     return [{ skuId: sku._id, newQty: Number(v) }];
   });
   // New powers → opening stock sent with the SKU creation.
-  const stockEntries = stockToBody(stockEdits, new Map([[0, 0]])).filter((e) => e.power !== null && newPowers.includes(e.power) && !skuAt(e.color, e.power));
-  const stockTotal = stockEntries.reduce((sum, e) => sum + e.qty, 0);
+  const typedStock = stockToBody(stockEdits, new Map([[0, 0]]));
+  const stockEntries = typedStock.filter((e) => e.power !== null && newPowers.includes(e.power) && !isNewColor(e.color) && !skuAt(e.color, e.power));
+  // New colors → the same, for every power in the grid.
+  const colorStockEntries = typedStock.filter((e) => isNewColor(e.color) && (e.power === null ? gridPowers.length === 0 : gridPowers.includes(e.power)));
+  const powerStockTotal = stockEntries.reduce((sum, e) => sum + e.qty, 0);
+  const colorStockTotal = colorStockEntries.reduce((sum, e) => sum + e.qty, 0);
+  const stockTotal = powerStockTotal + colorStockTotal;
+  // Color codes go into the SKU code, so two colors of one product can't share one (Light Brown / Light Blue → LB).
+  const codeOf = (c: ColorRow) => c.code || suggestColorCode(c.name);
+  const clashingColor = newColors.find((c, i) => codeOf(c) !== "" && (variants.some((v) => v.colorCode === codeOf(c)) || newColors.some((o, j) => j < i && codeOf(o) === codeOf(c))));
   const needsBranch = (stockTotal > 0 || adjustments.length > 0) && !stockBranchId;
   const targets: (string | undefined)[] = [...variants.map((v) => v._id), ...(variants.length === 0 || skus.some((s) => !s.variantId) ? [undefined] : [])];
   const powersOf = (variantId: string | undefined) => new Set(skus.filter((s) => (s.variantId || undefined) === variantId && s.power != null).map((s) => s.power as number));
@@ -563,6 +579,14 @@ function ProductFormModal({
     return sets.length === 0 ? [] : [...sets[0]].filter((p) => sets.every((set) => set.has(p)));
   })();
   const [error, setError] = useState<string | null>(null);
+  // Saving takes several requests. If a later one fails, pressing save again must not repeat the ones that went through.
+  const sent = useRef(new Set<string>());
+  const postOnce = async (path: string, body: object) => {
+    const key = path + JSON.stringify(body);
+    if (sent.current.has(key)) return;
+    await apiFetch(path, { method: "POST", body });
+    sent.current.add(key);
+  };
   const set = (key: keyof typeof form) => (v: string) => setForm((f) => ({ ...f, [key]: v }));
   const optNum = (v: string) => (v.trim() === "" ? undefined : Number(v));
 
@@ -589,11 +613,17 @@ function ProductFormModal({
       if (!product) return apiFetch<{ item: Product }>("/products", { method: "POST", body });
       // Save prices first so the new SKUs pick up the prices typed above.
       const saved = await apiFetch<{ item: Product }>(`/products/${product._id}`, { method: "PATCH", body });
-      if (form.type === "contact_lens" && newPowers.length > 0) {
-        await apiFetch(`/products/${product._id}/powers`, {
-          method: "POST",
-          body: { powers: newPowers, branchId: stockTotal > 0 ? stockBranchId : undefined, stock: stockEntries },
+      if (newColors.length > 0) {
+        await postOnce(`/products/${product._id}/colors`, {
+          colors: colorsToBody(newColors),
+          powers: form.type === "contact_lens" ? gridPowers : [],
+          branchId: colorStockTotal > 0 ? stockBranchId : undefined,
+          stock: colorStockEntries,
         });
+      }
+      // The new colors already have the new powers; this fills the colors that were there before, if any.
+      if (form.type === "contact_lens" && newPowers.length > 0 && (newColors.length === 0 || variants.length > 0 || skus.length > 0)) {
+        await postOnce(`/products/${product._id}/powers`, { powers: newPowers, branchId: powerStockTotal > 0 ? stockBranchId : undefined, stock: stockEntries });
       }
       for (const a of adjustments) {
         await apiFetch("/stock/adjust", { method: "POST", body: { branchId: stockBranchId, ...a, reason: "แก้จำนวนจากหน้าแก้ไขสินค้า" } });
@@ -614,7 +644,7 @@ function ProductFormModal({
           <button className="btn-secondary" onClick={onClose}>
             ยกเลิก
           </button>
-          <button className="btn-primary" disabled={!form.name || !form.shortCode || needsBranch || mutation.isPending} aria-busy={mutation.isPending} onClick={() => mutation.mutate()}>
+          <button className="btn-primary" disabled={!form.name || !form.shortCode || needsBranch || Boolean(clashingColor) || mutation.isPending} aria-busy={mutation.isPending} onClick={() => mutation.mutate()}>
             บันทึก
           </button>
         </>
@@ -684,15 +714,28 @@ function ProductFormModal({
           <textarea className="input min-h-20" value={form.description} onChange={(e) => set("description")(e.target.value)} />
         </Field>
       </div>
+      {product && (
+        <Field label="เพิ่มสี" className="mt-4">
+          <p className="mb-2 text-xs text-zinc-400">
+            {form.type === "contact_lens" && gridPowers.length > 0 ? `สีใหม่ได้ค่าสายตาครบทุกค่าในตารางด้านล่าง (${gridPowers.length} ค่า)` : "สร้าง SKU ให้สีละ 1 รายการ"} ตอนกดบันทึก
+          </p>
+          <ColorsInput value={newColors} onChange={setNewColors} existing={variants.map((v) => v.colorName ?? "").filter(Boolean)} />
+          {clashingColor && (
+            <p className="error-text mt-2">
+              รหัสสี {codeOf(clashingColor)} ของ {clashingColor.name} ซ้ำกับสีอื่น — แก้รหัสในช่องข้างชื่อสี
+            </p>
+          )}
+        </Field>
+      )}
       {product && form.type === "contact_lens" && (
         <Field label="เพิ่มค่าสายตา" className="mt-4">
           <p className="mb-2 text-xs text-zinc-400">
-            กดเลือกค่าที่จะเพิ่ม · สร้าง SKU ให้{variants.length > 0 ? `ทุกสี (${variants.length} สี)` : "สินค้านี้"} ตอนกดบันทึก · กรอกจำนวนในตารางด้านล่าง
+            กดเลือกค่าที่จะเพิ่ม · สร้าง SKU ให้{variants.length + newColors.length > 0 ? `ทุกสี (${variants.length + newColors.length} สี)` : "สินค้านี้"} ตอนกดบันทึก · กรอกจำนวนในตารางด้านล่าง
           </p>
           <PowersInput value={newPowers} onChange={setNewPowers} existing={existingPowers} />
         </Field>
       )}
-      {product && form.type === "contact_lens" && gridPowers.length > 0 && (
+      {product && ((form.type === "contact_lens" && gridPowers.length > 0) || newColors.length > 0) && (
         <Field label="จำนวนสต๊อก" className="mt-4">
           <div className="mb-3 flex flex-wrap items-center gap-3">
             <span className="text-xs text-zinc-500">สาขา</span>
@@ -708,7 +751,7 @@ function ProductFormModal({
               <span className="text-xs text-primary-700">
                 {adjustments.length > 0 && `ปรับ ${adjustments.length} รายการ`}
                 {adjustments.length > 0 && stockTotal > 0 && " · "}
-                {stockTotal > 0 && `ค่าใหม่ ${stockTotal} ชิ้น`}
+                {stockTotal > 0 && `ของใหม่ ${stockTotal} ชิ้น`}
               </span>
             )}
           </div>
@@ -719,7 +762,7 @@ function ProductFormModal({
               powers={gridPowers}
               value={{ ...baseStock, ...stockEdits }}
               onChange={(next) => setStockEdits(Object.fromEntries(Object.entries(next).filter(([k, v]) => v !== baseStock[k])))}
-              available={(color, power) => power !== null && (!!skuAt(color, power) || newPowers.includes(power))}
+              available={(color, power) => isNewColor(color) || (power !== null && (!!skuAt(color, power) || newPowers.includes(power)))}
             />
           )}
           <p className="mt-2 text-xs text-zinc-400">แก้ตัวเลขให้ตรงของจริง ระบบจะบันทึกเป็นการปรับสต๊อก (มีประวัติ)</p>

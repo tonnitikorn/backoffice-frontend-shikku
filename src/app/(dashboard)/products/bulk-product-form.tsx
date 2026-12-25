@@ -27,9 +27,10 @@ export function suggestColorCode(name: string): string {
   return words.map((w) => w[0]).join("").slice(0, 4);
 }
 
-export function ColorsInput({ value, onChange }: { value: ColorRow[]; onChange: (v: ColorRow[]) => void }) {
+/** `existing` = colors the product already has (edit mode): shown locked, never re-added. */
+export function ColorsInput({ value, onChange, existing = [] }: { value: ColorRow[]; onChange: (v: ColorRow[]) => void; existing?: string[] }) {
   const [draft, setDraft] = useState("");
-  const has = (name: string) => value.some((c) => c.name.toLowerCase() === name.trim().toLowerCase());
+  const has = (name: string) => [...existing, ...value.map((c) => c.name)].some((n) => n.toLowerCase() === name.trim().toLowerCase());
 
   const add = (raw: string) => {
     // Accept "Brown, Gray, Light Brown" in one go.
@@ -67,8 +68,13 @@ export function ColorsInput({ value, onChange }: { value: ColorRow[]; onChange: 
           </button>
         ))}
       </div>
-      {value.length > 0 && (
+      {(value.length > 0 || existing.length > 0) && (
         <div className="mt-3 flex flex-wrap gap-2">
+          {existing.map((name) => (
+            <span key={name} title="มีแล้ว" className="flex items-center rounded-lg border border-zinc-200 bg-zinc-100 px-2.5 py-1 text-sm text-zinc-400">
+              {name}
+            </span>
+          ))}
           {value.map((c, i) => (
             <div key={c.name} className="flex items-center gap-1.5 rounded-lg border border-primary-200 bg-primary-50 py-1 pr-1.5 pl-2.5 text-sm text-primary-900">
               <span>{c.name}</span>
@@ -215,7 +221,8 @@ export function StockGrid({
   available,
 }: {
   model: number;
-  colors: string[];
+  /** null = the column for SKUs without a color. */
+  colors: (string | null)[];
   powers: number[];
   value: StockMap;
   onChange: (v: StockMap) => void;
@@ -255,7 +262,7 @@ export function StockGrid({
               <th className="sticky left-0 bg-white px-3 py-2 text-left text-xs font-medium text-zinc-400">{powers.length > 0 ? "ค่าสายตา" : ""}</th>
               {cols.map((c) => (
                 <th key={c ?? "-"} className="px-1 py-2 text-center text-xs font-medium whitespace-nowrap text-zinc-500">
-                  {c ?? "จำนวน"}
+                  {c ?? (cols.length > 1 ? "ไม่ระบุสี" : "จำนวน")}
                 </th>
               ))}
             </tr>
