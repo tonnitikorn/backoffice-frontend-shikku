@@ -5,7 +5,6 @@
 
 export interface SalesPageRow {
   label: string;
-  giveaway: boolean;
   qty: number;
   amount: string;
 }
@@ -17,6 +16,7 @@ export interface SalesPage {
   bills: string;
   sections: { rows: SalesPageRow[]; qty?: string; amount: string }[];
   discount: string | null;
+  giveaways: SalesPageRow[]; // listed last, right above the boxed sums
   formulas: { label: string; expression: string; total: string }[];
 }
 export interface StockPageCell {
@@ -117,10 +117,12 @@ function drawSalesPage(p: SalesPage) {
   const ROW = 26;
   const PAD = 17;
   const top = 98; // the notebook card starts here
-  const empty = p.sections.length === 0;
+  const empty = p.sections.length === 0 && p.giveaways.length === 0;
   const tableTop = top + 56;
   let tableH = p.sections.reduce((h, s) => h + (s.rows.length + 1) * ROW, 0) + Math.max(0, p.sections.length - 1) * 20;
   if (p.discount) tableH += 20 + ROW;
+  const giveawayGap = p.giveaways.length > 0 && p.sections.length > 0;
+  tableH += p.giveaways.length * ROW + (giveawayGap ? 20 : 0);
   if (empty) tableH = 60;
   const cardH = tableTop - top + tableH + p.formulas.length * 61 + (p.formulas.length ? 24 : 16);
   const [canvas, ctx] = makeCanvas(W, top + cardH + PAD);
@@ -161,7 +163,7 @@ function drawSalesPage(p: SalesPage) {
 
   p.sections.forEach((s, i) => {
     if (i > 0) gap();
-    for (const r of s.rows) row(r.label, r.giveaway ? "#126b64" : TEXT, r.amount, r.qty);
+    for (const r of s.rows) row(r.label, TEXT, r.amount, r.qty);
     if (s.qty) {
       box(ctx, qtyX, y, amtX - qtyX, ROW, ROSE);
       text(ctx, s.qty, amtX - 7, y + ROW / 2, { size: 12, bold: true, color: INK, align: "right", maxWidth: amtX - qtyX - 10 });
@@ -174,6 +176,8 @@ function drawSalesPage(p: SalesPage) {
     gap();
     row("ส่วนลดท้ายบิล / คูปอง", TEXT, p.discount);
   }
+  if (giveawayGap) gap();
+  for (const r of p.giveaways) row(r.label, "#126b64", r.amount, r.qty);
 
   y += 16;
   for (const f of p.formulas) {

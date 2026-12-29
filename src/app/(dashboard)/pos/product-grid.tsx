@@ -193,19 +193,21 @@ export function ProductGrid({ branchId, onAdd }: { branchId: string; onAdd: AddT
             key={item._id}
             type="button"
             onClick={() => (item.skuCount === 1 && item.qtyOnHand > 0 ? addSingle(item, branchId, onAdd) : setPicking(item))}
-            className={`group flex flex-col overflow-hidden rounded-xl border bg-white text-left transition select-none hover:border-primary-300 hover:shadow-sm active:scale-[0.98] active:border-primary-400 ${
-              item.qtyOnHand > 0 ? "border-zinc-200" : "border-zinc-100 opacity-60"
+            className={`flex flex-col overflow-hidden rounded-xl border bg-white text-left transition select-none hover:border-primary-300 hover:shadow-sm active:scale-[0.98] active:border-primary-400 ${
+              item.qtyOnHand > 0 ? "border-zinc-300" : "border-zinc-100 opacity-60"
             }`}
           >
-            <ProductImage src={item.image} name={item.name} className="aspect-[4/3]" />
-            <div className="flex flex-1 flex-col gap-0.5 p-2">
-              <span className="line-clamp-2 text-sm font-medium leading-snug text-zinc-900">{item.name}</span>
-              <span className="text-sm font-semibold text-zinc-700">
+            {/* No photo on purpose: the model name takes its place. */}
+            <span className="flex aspect-[4/3] w-full items-center justify-center bg-primary-100/60 px-2 text-center">
+              <span className="line-clamp-3 text-xl leading-tight font-semibold break-words text-primary-900">{item.name}</span>
+            </span>
+            <span className="flex w-full flex-1 flex-col gap-0.5 border-t border-primary-100 p-2">
+              <span className="text-base font-semibold text-zinc-800">
                 ฿{formatMoney(item.priceMin).replace(/\.00$/, "")}
                 {item.priceMax !== item.priceMin && `–${formatMoney(item.priceMax).replace(/\.00$/, "")}`}
               </span>
-              <span className={`mt-auto text-xs ${item.qtyOnHand > 0 ? "text-zinc-400" : "text-red-500"}`}>{item.qtyOnHand > 0 ? `คงเหลือ ${item.qtyOnHand}` : "หมด"}</span>
-            </div>
+              <span className={`mt-auto text-xs ${item.qtyOnHand > 0 ? "text-zinc-500" : "text-red-500"}`}>{item.qtyOnHand > 0 ? `คงเหลือ ${item.qtyOnHand}` : "หมด"}</span>
+            </span>
           </button>
         ))}
       </div>

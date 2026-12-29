@@ -12,6 +12,7 @@ import {
   notebookDate,
   notebookFormulas,
   notebookLabel,
+  notebookSections,
   shiftPerson,
   shiftPlace,
   splitPrice,
@@ -22,7 +23,8 @@ import { errorMessage } from "@/components/ui";
 
 function salesPage(d: ShiftSummary): SalesPage {
   const { totals } = d;
-  const section = (isLens: boolean) => d.salesLines.filter((l) => l.isLens === isLens).map((r) => ({ label: notebookLabel(r), giveaway: r.unitPrice === 0, qty: r.qty, amount: r.unitPrice === 0 ? "" : baht(r.amount) }));
+  const { lens, other, free } = notebookSections(d.salesLines);
+  const pageRows = (lines: ShiftSummary["salesLines"]) => lines.map((r) => ({ label: notebookLabel(r), qty: r.qty, amount: r.unitPrice === 0 ? "" : baht(r.amount) }));
   return {
     person: shiftPerson(d.shift),
     place: shiftPlace(d.shift),
@@ -30,10 +32,11 @@ function salesPage(d: ShiftSummary): SalesPage {
     date: notebookDate(d.shift.openedAt),
     bills: `${totals.saleCount} บิล${totals.onlineOrderCount > 0 ? ` (ออเดอร์ออนไลน์ ${totals.onlineOrderCount})` : ""}`,
     sections: [
-      { rows: section(true), qty: `${totals.lensQty} คู่`, amount: baht(totals.lensAmount) },
-      { rows: section(false), amount: baht(totals.otherAmount) },
+      { rows: pageRows(lens), qty: `${totals.lensQty} คู่`, amount: baht(totals.lensAmount) },
+      { rows: pageRows(other), amount: baht(totals.otherAmount) },
     ].filter((s) => s.rows.length > 0),
     discount: totals.cartDiscount ? `-${baht(totals.cartDiscount)}` : null,
+    giveaways: pageRows(free),
     formulas: notebookFormulas(d).map((f) => ({ label: f.label, expression: f.parts.length > 1 ? `${formulaText(f.parts)} = ` : "", total: baht(f.total) })),
   };
 }

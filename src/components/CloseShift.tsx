@@ -8,6 +8,17 @@ import { TextField, errorMessage } from "@/components/ui";
 import { SaveShiftImagesButton } from "@/components/SaveShiftImages";
 import { ShiftSummaryModal, StockSheet, useShiftStockCount } from "@/components/ShiftStock";
 
+interface ShiftTotals {
+  systemCashExpected: number;
+  systemTransferExpected: number;
+  cashSales: number;
+  grabSales: number;
+  cashRefunds: number;
+  cashIn: number;
+  cashOut: number;
+  deposits: number;
+}
+
 interface ClosableShift {
   _id: string;
   openedAt: string;
@@ -22,7 +33,7 @@ export function CloseShiftPanel({ branchId, shift, onClosed }: { branchId: strin
   const qc = useQueryClient();
   const totalsQuery = useQuery({
     queryKey: ["shift-totals", shift._id],
-    queryFn: () => apiFetch<{ systemCashExpected: number; systemTransferExpected: number }>(`/shifts/sessions/${shift._id}/expected-totals`),
+    queryFn: () => apiFetch<ShiftTotals>(`/shifts/sessions/${shift._id}/expected-totals`),
     refetchOnMount: "always",
   });
 
@@ -68,6 +79,17 @@ export function CloseShiftPanel({ branchId, shift, onClosed }: { branchId: strin
   const carryTooMuch = counted !== null && carry !== null && carry > counted;
   const needsReason = variance !== null && variance !== 0 && varianceReason.trim() === "";
 
+  // How the drawer figure is made up, so "ควรมี" is not mistaken for the cash sales.
+  const t = totalsQuery.data;
+  const drawerParts = [
+    `เงินทอนตั้งต้น ${formatMoney(shift.openingFloat)}`,
+    `+ ขาย ${formatMoney(t?.cashSales)}`,
+    t?.cashIn ? `+ นำเข้า ${formatMoney(t.cashIn)}` : "",
+    t?.cashRefunds ? `− คืนลูกค้า ${formatMoney(t.cashRefunds)}` : "",
+    t?.cashOut ? `− เบิกออก ${formatMoney(t.cashOut)}` : "",
+    t?.deposits ? `− นำฝาก ${formatMoney(t.deposits)}` : "",
+  ].filter(Boolean);
+
   const usesStockSheet = (stockQuery.data?.groups.length ?? 0) > 0;
   const closeCounted = Boolean(stockQuery.data?.close);
 
@@ -97,14 +119,14 @@ export function CloseShiftPanel({ branchId, shift, onClosed }: { branchId: strin
       {showSummary && <ShiftSummaryModal shiftId={shift._id} onClose={() => setShowSummary(false)} />}
     <div className="card max-w-md p-6">
       <h2 className="font-semibold text-zinc-900">{usesStockSheet ? "2. " : ""}ปิดกะ — นับเงิน</h2>
-      <div className="my-4 grid grid-cols-2 gap-2">
-        <div className="rounded-lg bg-primary-50 p-3">
-          <p className="text-xs text-primary-700">เงินสดที่ควรมี</p>
-          <p className="font-semibold text-primary-900 tabular-nums">฿{formatMoney(totalsQuery.data?.systemCashExpected)}</p>
-        </div>
-        <div className="rounded-lg bg-zinc-50 p-3">
-          <p className="text-xs text-zinc-500">ยอดโอนที่ควรมี</p>
-          <p className="font-semibold text-zinc-900 tabular-nums">฿{formatMoney(totalsQuery.data?.systemTransferExpected)}</p>
+      <div className="my-4 grid grid-cols-3 gap-2">
+        <MoneyBox label="เงินสดที่ขาย" value={t?.cashSales} />
+        <MoneyBox label="เงินโอนหน้าร้าน" value={t?.systemTransferExpected} />
+        <MoneyBox label="เงิน Grab" value={t?.grabSales} />
+        <div className="col-span-3 rounded-lg bg-primary-50 p-3">
+          <p className="text-xs text-primary-700">เงินสดที่ควรมีในลิ้นชัก</p>
+          <p className="font-semibold text-primary-900 tabular-nums">฿{formatMoney(t?.systemCashExpected)}</p>
+          {t && <p className="mt-0.5 text-xs text-primary-700 tabular-nums">{drawerParts.join(" ")}</p>}
         </div>
       </div>
       <div className="flex flex-col gap-3">
@@ -114,7 +136,7 @@ export function CloseShiftPanel({ branchId, shift, onClosed }: { branchId: strin
             {variance === 0 ? "ตรงกับเงินสดที่ควรมี ✓" : `${variance < 0 ? "ขาด" : "เกิน"} ฿${formatMoney(Math.abs(variance))} จากเงินสดที่ควรมี — ต้องระบุเหตุผลด้านล่าง`}
           </p>
         )}
-        <TextField label="ยอดโอนที่ตรวจจริง (บาท)" type="number" value={transferCounted} onChange={setTransferCounted} />
+        <TextField label="เงินโอนหน้าร้านที่ตรวจจริง (บาท)" type="number" value={transferCounted} onChange={setTransferCounted} />
         <TextField label="เงินทอนที่เหลือไว้ให้กะถัดไป (บาท)" type="number" value={carryForward} onChange={setCarryForward} />
         {carryTooMuch && <p className="error-text -mt-2">เงินทอนที่เหลือไว้ (฿{formatMoney(carry)}) มากกว่าเงินสดที่นับได้ (฿{formatMoney(counted)}) — ตรวจว่ากรอกเงินสดกับยอดโอนสลับช่องกันหรือไม่</p>}
         {counted !== null && carry !== null && !carryTooMuch && <p className="-mt-2 text-xs text-zinc-500">เงินสดที่ต้องนำส่ง ฿{formatMoney(counted - carry)}</p>}
@@ -131,6 +153,15 @@ export function CloseShiftPanel({ branchId, shift, onClosed }: { branchId: strin
         {closeMutation.isPending ? "กำลังปิดกะ..." : "ปิดกะ"}
       </button>
     </div>
+    </div>
+  );
+}
+
+function MoneyBox({ label, value }: { label: string; value?: number }) {
+  return (
+    <div className="rounded-lg bg-zinc-50 p-3">
+      <p className="text-xs text-zinc-500">{label}</p>
+      <p className="font-semibold text-zinc-900 tabular-nums">{value === undefined ? "-" : `฿${formatMoney(value)}`}</p>
     </div>
   );
 }

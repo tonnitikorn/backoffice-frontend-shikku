@@ -75,6 +75,11 @@ export function useShiftStockCount(shiftId: string | undefined) {
 
 type RefLine = CountReference["lines"][number];
 
+/** A box left empty counts as 0, but only when the sheet says nothing should be there. */
+const blankIsZero = (phase: "open" | "close", r: RefLine | undefined) => (phase === "open" ? r?.expectedBefore : r?.expectedAfter) === 0;
+const isBlank = (v: string | undefined) => v === undefined || v === "";
+class RecountError extends Error {}
+
 /** "สายตาปกติ 99฿" → ["สายตาปกติ", "99 ฿"], like the two-line labels on the paper sheet. */
 export function splitPrice(name: string): [string, string | null] {
   const m = name.match(/^(.*?)\s*(\d[\d,.]*)\s*฿$/);
@@ -137,8 +142,16 @@ export function StockSheet({
   const editable = !readOnly && data?.shift?.status === "open";
 
   const mutation = useMutation({
-    mutationFn: (phase: "open" | "close") => {
+    mutationFn: async (phase: "open" | "close") => {
       const vals = phase === "open" ? beforeVals : afterVals;
+      if (groups.some((g) => isBlank(vals[g._id]))) {
+        // Goods may have arrived since the sheet was opened: check again that the empty boxes really should be 0.
+        const res = await query.refetch();
+        if (res.isError || !res.data) throw res.error;
+        const lines = res.data.reference?.lines ?? [];
+        const notZero = groups.filter((g) => isBlank(vals[g._id]) && !blankIsZero(phase, lines.find((l) => l.groupId === g._id)));
+        if (notZero.length > 0) throw new RecountError(`ยอดเปลี่ยนแล้ว กรุณานับ: ${notZero.map((g) => g.name).join(", ")}`);
+      }
       return apiFetch(`/shifts/sessions/${shiftId}/stock-count`, {
         method: "POST",
         body: {
@@ -157,7 +170,7 @@ export function StockSheet({
       qc.invalidateQueries({ queryKey: ["shift-summary", shiftId] });
       onSaved?.(phase);
     },
-    onError: (err) => setError(errorMessage(err)),
+    onError: (err) => setError(err instanceof RecountError ? err.message : errorMessage(err)),
   });
 
   /** Fills the still-empty "after" boxes with what should be left. Numbers already typed are real counts, so they stay. */
@@ -185,7 +198,10 @@ export function StockSheet({
 
   const ref = data?.reference;
   const refOf = (gid: string) => ref?.lines.find((l) => l.groupId === gid);
-  const complete = (vals: Record<string, string>) => groups.every((g) => vals[g._id] !== undefined && vals[g._id] !== "" && Number(vals[g._id]) >= 0);
+  const missing = (phase: "open" | "close") => {
+    const vals = phase === "open" ? beforeVals : afterVals;
+    return groups.filter((g) => (isBlank(vals[g._id]) ? !blankIsZero(phase, refOf(g._id)) : !(Number(vals[g._id]) >= 0)));
+  };
   const lens = groups.filter((g) => g.unitLabel === "คู่");
   const other = groups.filter((g) => g.unitLabel !== "คู่");
   const shift = data?.shift;
@@ -233,6 +249,7 @@ export function StockSheet({
                         min={0}
                         aria-label={`${phase === "open" ? "ก่อนขาย" : "หลังขาย"} ${g.name}`}
                         className="input input-sm w-20 text-center text-base tabular-nums"
+                        placeholder={blankIsZero(phase, r) ? "0" : undefined}
                         value={v ?? ""}
                         onChange={(e) => setVals({ ...vals, [g._id]: e.target.value })}
                       />
@@ -257,6 +274,7 @@ export function StockSheet({
     const doc = data?.[phase];
     const vals = phase === "open" ? beforeVals : afterVals;
     const n = mismatches(phase);
+    const left = missing(phase);
     const canSync = groups.some((g) => (vals[g._id] ?? "") === "" && (refOf(g._id)?.expectedAfter ?? -1) >= 0);
     return (
       <div className="flex flex-wrap items-center gap-2">
@@ -273,11 +291,16 @@ export function StockSheet({
           </button>
         )}
         {editable && (
-          <button className="btn-primary btn-sm" disabled={!complete(vals) || mutation.isPending} aria-busy={mutation.isPending && mutation.variables === phase} onClick={() => mutation.mutate(phase)}>
+          <button className="btn-primary btn-sm" disabled={left.length > 0 || mutation.isPending} aria-busy={mutation.isPending && mutation.variables === phase} onClick={() => mutation.mutate(phase)}>
             {mutation.isPending && mutation.variables === phase ? "กำลังบันทึก..." : doc ? "บันทึกใหม่" : phase === "open" ? "บันทึก Stock ก่อนขาย" : "บันทึก Stock หลังขาย"}
           </button>
         )}
         <span className="text-xs text-zinc-500">{doc ? `บันทึกเมื่อ ${formatDateTime(doc.countedAt)}` : "ยังไม่ได้บันทึก"}</span>
+        {editable && left.length > 0 && left.length < groups.length && (
+          <span className="text-xs text-amber-600">
+            ยังไม่กรอก {left.length} กลุ่ม{left.length <= 5 && `: ${left.map((g) => splitPrice(g.name)[0]).join(", ")}`}
+          </span>
+        )}
         {n > 0 && <span className="text-xs font-medium text-red-600">ไม่ตรง {n} กลุ่ม</span>}
       </div>
     );
@@ -397,8 +420,7 @@ export function ShiftSummaryView({ shiftId }: { shiftId: string }) {
   if (query.error) return <p className="error-text">{errorMessage(query.error)}</p>;
   const d = query.data!;
   const { shift, totals } = d;
-  const lens = d.salesLines.filter((l) => l.isLens);
-  const other = d.salesLines.filter((l) => !l.isLens);
+  const { lens, other, free } = notebookSections(d.salesLines);
   const stockVariance = d.stock.filter((s) => s.variance !== null && s.variance !== 0);
 
   return (
@@ -443,6 +465,8 @@ export function ShiftSummaryView({ shiftId }: { shiftId: string }) {
                   </tr>
                 </>
               )}
+              {free.length > 0 && (lens.length > 0 || other.length > 0) && <NotebookGap />}
+              <NotebookRows rows={free} />
             </tbody>
           </table>
         )}
@@ -537,6 +561,16 @@ export const shiftPerson = (shift: ShiftSummary["shift"]) =>
 
 export const shiftPlace = (shift: ShiftSummary["shift"]) =>
   `${shift.branch?.name} · เปิด ${formatDateTime(shift.openedAt)}${shift.closedAt ? ` · ปิด ${formatDateTime(shift.closedAt)}` : " · ยังเปิดอยู่"}`;
+
+/** The parts of the notebook page: lenses sold, other goods sold, then everything given away at the very bottom. */
+export function notebookSections(lines: ShiftSummary["salesLines"]) {
+  const sold = lines.filter((l) => l.unitPrice !== 0);
+  return {
+    lens: sold.filter((l) => l.isLens),
+    other: sold.filter((l) => !l.isLens),
+    free: lines.filter((l) => l.unitPrice === 0),
+  };
+}
 
 /** The boxed sums at the foot of the notebook page. */
 export function notebookFormulas({ salesLines, totals }: ShiftSummary): { label: string; parts: number[]; total: number }[] {
