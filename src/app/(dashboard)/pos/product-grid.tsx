@@ -165,7 +165,7 @@ export function ProductGrid({ branchId, onAdd }: { branchId: string; onAdd: AddT
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden>
               <path d="M6 6l12 12M18 6L6 18" />
             </svg>
-            ล้าง
+            <span className="sr-only @xl:not-sr-only">ล้าง</span>
           </button>
           {/* Hidden at the shop's request, still on by default. To bring it back, change "hidden" to "flex". */}
           <label
