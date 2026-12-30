@@ -157,7 +157,7 @@ export function StockSheet({
         body: {
           phase,
           note: (note ?? data?.[phase]?.note ?? data?.open?.note ?? "") || undefined,
-          lines: groups.map((g) => ({ groupId: g._id, countedQty: Number(vals[g._id]) })),
+          lines: groups.map((g) => ({ groupId: g._id, countedQty: Number(vals[g._id] || 0) })),
         },
       });
     },
