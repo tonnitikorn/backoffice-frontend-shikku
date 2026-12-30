@@ -1,7 +1,7 @@
 "use client";
 
 /* eslint-disable @next/next/no-img-element -- product photos come from the API origin, sized client-side on upload */
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, ApiClientError, assetUrl } from "@/lib/apiClient";
 import { useAuthStore } from "@/lib/authStore";
@@ -69,6 +69,7 @@ export function GiftAdder({ productId, name, branchId, onAdd }: { productId: str
 
 export function ProductGrid({ branchId, onAdd }: { branchId: string; onAdd: AddToCart }) {
   const [search, setSearch] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
   const [categoryId, setCategoryId] = useState<string>("");
   const [inStockOnly, setInStockOnly] = useState(true);
   const [picking, setPicking] = useState<CatalogItem | null>(null);
@@ -138,7 +139,8 @@ export function ProductGrid({ branchId, onAdd }: { branchId: string; onAdd: AddT
       <div className="sticky top-16 z-10 -mb-1 flex flex-col gap-3 rounded-xl bg-[#e3f0f1]/95 pt-1 pb-1 sm:top-0 sm:pt-0">
         <div className="flex gap-2">
           <input
-            className="input min-w-0 flex-1 py-2.5"
+            ref={searchRef}
+            className="input min-w-0 flex-1 py-2.5 [&::-webkit-search-cancel-button]:hidden"
             type="search"
             enterKeyHint="search"
             autoComplete="off"
@@ -150,8 +152,24 @@ export function ProductGrid({ branchId, onAdd }: { branchId: string; onAdd: AddT
             }}
             onKeyDown={(e) => e.key === "Enter" && onScan()}
           />
+          <button
+            type="button"
+            className="btn-secondary shrink-0"
+            disabled={search === ""}
+            onClick={() => {
+              setSearch("");
+              setScanMessage(null);
+              searchRef.current?.focus(); // ready for the next search or scan
+            }}
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden>
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+            ล้าง
+          </button>
+          {/* Hidden at the shop's request, still on by default. To bring it back, change "hidden" to "flex". */}
           <label
-            className={`flex shrink-0 cursor-pointer items-center gap-2 rounded-lg border bg-white px-3.5 text-sm font-medium text-zinc-700 transition hover:border-primary-400 ${
+            className={`hidden shrink-0 cursor-pointer items-center gap-2 rounded-lg border bg-white px-3.5 text-sm font-medium text-zinc-700 transition hover:border-primary-400 ${
               inStockOnly ? "border-primary-600" : "border-zinc-300"
             }`}
           >
